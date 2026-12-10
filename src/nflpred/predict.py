@@ -2,7 +2,8 @@
 en predictions/<temporada>/semana_XX_elo.csv ANTES del kickoff.
 
     cd src
-    python -m nflpred.predict --week 14
+    python -m nflpred.predict --week 14                 # Elo + ajuste por QB (modelo principal)
+    python -m nflpred.predict --week 14 --model elo     # Elo base (referencia)
 
 El archivo no se sobrescribe (es la bitácora de la prueba en vivo); usa --force
 solo si corriste antes de tiempo por error y ningún partido ha empezado.
@@ -25,20 +26,34 @@ def _kickoff(gameday: str, gametime: str) -> datetime:
     return datetime.fromisoformat(f"{gameday}T{gametime}").replace(tzinfo=ET)
 
 
-def predict_week(season: int, week: int) -> tuple[pl.DataFrame, pl.DataFrame]:
+MODELS = ("elo_qb", "elo")
+
+
+def predict_week(season: int, week: int, model: str = "elo_qb") -> tuple[pl.DataFrame, pl.DataFrame]:
     sched = bt.load_schedules()
-    p = bt.load_params()
+    if model == "elo_qb":
+        p, qp = bt.load_qb_model()
+    else:
+        p, qp = bt.load_params(), None
     # Solo partidos ANTERIORES a la semana a predecir actualizan ratings.
     hist = sched.filter((pl.col("season") < season) | ((pl.col("season") == season) & (pl.col("week") < week)))
     target = sched.filter((pl.col("season") == season) & (pl.col("week") == week))
     if target.filter(pl.col("result").is_not_null()).height and hist.filter(pl.col("result").is_null()).height:
         raise SystemExit("Hay partidos previos sin resultado: actualiza los datos primero.")
 
-    preds, ratings = elo.run(pl.concat([hist, target.with_columns(pl.lit(None).cast(pl.Float64).alias("result"))],
-                                       how="diagonal_relaxed"), p)
+    games = pl.concat([hist, target.with_columns(pl.lit(None).cast(pl.Float64).alias("result"))],
+                      how="diagonal_relaxed")
+    if qp is not None:
+        games = bt.with_qb_adjustment(games, qp)
+    preds, ratings = elo.run(games, p)
+    if qp is not None:
+        preds = preds.join(games.select("game_id", "adj_home_pts", "home_qb_name", "away_qb_name"), on="game_id")
+    else:
+        preds = preds.with_columns(pl.lit(None, dtype=pl.Float64).alias("adj_home_pts"))
     now = datetime.now(ET)
+    base = target.drop("home_qb_name", "away_qb_name") if qp is not None else target
     out = (
-        target.join(preds, on="game_id")
+        base.join(preds, on="game_id")
         .with_columns(
             pl.struct("gameday", "gametime")
               .map_elements(lambda r: _kickoff(r["gameday"], r["gametime"]).isoformat(), return_dtype=pl.String)
@@ -54,7 +69,8 @@ def predict_week(season: int, week: int) -> tuple[pl.DataFrame, pl.DataFrame]:
             pl.lit(now.isoformat(timespec="seconds")).alias("generado_et"),
         )
         .select(
-            "game_id", "kickoff_et", "away_team", "home_team",
+            "game_id", "kickoff_et", "away_team", "home_team", "away_qb_name", "home_qb_name",
+            pl.col("adj_home_pts").round(2).alias("ajuste_qb_pts_local"),
             pl.col("elo_away_pre").round(1), pl.col("elo_home_pre").round(1),
             pl.col("elo_prob_away").round(4), pl.col("elo_prob_home").round(4),
             pl.col("elo_spread_home").round(2).alias("elo_spread_home"),
@@ -78,20 +94,21 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--season", type=int, default=2026)
     ap.add_argument("--week", type=int, required=True)
+    ap.add_argument("--model", choices=MODELS, default="elo_qb")
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
 
-    out, table = predict_week(a.season, a.week)
+    out, table = predict_week(a.season, a.week, a.model)
     d = bt.ROOT / "predictions" / str(a.season)
     d.mkdir(parents=True, exist_ok=True)
-    f = d / f"semana_{a.week:02d}_elo.csv"
+    f = d / f"semana_{a.week:02d}_{a.model}.csv"
     if f.exists() and not a.force:
         raise SystemExit(f"{f.name} ya existe: no se sobrescribe la bitácora en vivo.")
     out.write_csv(f)
-    table.write_csv(d / f"ratings_elo_antes_semana_{a.week:02d}.csv")
+    table.write_csv(d / f"ratings_{a.model}_antes_semana_{a.week:02d}.csv")
     late = out.filter(~pl.col("antes_del_kickoff")).height
     print(f"Guardado {f.relative_to(bt.ROOT)} ({out.height} partidos"
           + (f", {late} ya habían empezado: no cuentan para la prueba en vivo" if late else "") + ")")
     with pl.Config(tbl_rows=20, tbl_cols=12, tbl_width_chars=160):
-        print(out.select("away_team", "home_team", "elo_prob_home", "elo_spread_home",
+        print(out.select("away_team", "home_team", "ajuste_qb_pts_local", "elo_prob_home", "elo_spread_home",
                          "mercado_spread_home", "mercado_prob_home", "pick_ats"))

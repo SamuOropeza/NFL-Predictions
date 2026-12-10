@@ -14,6 +14,7 @@ import numpy as np
 import polars as pl
 
 from nflpred.evaluate import metrics
+from nflpred.players import qb
 from nflpred.team import elo
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -37,9 +38,16 @@ def load_schedules() -> pl.DataFrame:
     return metrics.market_prob_home(pl.read_parquet(RAW / "schedules.parquet"))
 
 
-def evaluate(sched: pl.DataFrame, p: elo.EloParams) -> pl.DataFrame:
-    preds, _ = elo.run(sched, p)
-    return sched.join(preds, on="game_id")
+def with_qb_adjustment(sched: pl.DataFrame, qp: qb.QBParams) -> pl.DataFrame:
+    """Agrega `adj_home_pts` (ajuste por QB, en puntos) a cada partido."""
+    adj = qb.adjustments(sched, qb.qb_games(), qp).rename({"qb_adj_home_pts": "adj_home_pts"})
+    return sched.join(adj, on="game_id", how="left")
+
+
+def evaluate(sched: pl.DataFrame, p: elo.EloParams, qp: qb.QBParams | None = None) -> pl.DataFrame:
+    g = with_qb_adjustment(sched, qp) if qp is not None else sched
+    preds, _ = elo.run(g, p)
+    return g.join(preds, on="game_id")
 
 
 def _train_logloss(sched: pl.DataFrame, p: elo.EloParams) -> float:
@@ -68,8 +76,8 @@ def tune(sched: pl.DataFrame) -> tuple[elo.EloParams, pl.DataFrame]:
     return p, grid
 
 
-def report(sched: pl.DataFrame, p: elo.EloParams) -> dict:
-    df = evaluate(sched, p)
+def report(sched: pl.DataFrame, p: elo.EloParams, qp: qb.QBParams | None = None) -> dict:
+    df = evaluate(sched, p, qp)
     return {name: metrics.summary(df.filter(w), "elo_prob_home", "elo_spread_home")
             for name, w in WINDOWS.items()}
 
@@ -80,3 +88,25 @@ def save_params(p: elo.EloParams, path: Path = ROOT / "config" / "elo_params.jso
 
 def load_params(path: Path = ROOT / "config" / "elo_params.json") -> elo.EloParams:
     return elo.EloParams(**json.loads(path.read_text()))
+
+
+# --- Elo + ajuste por QB -------------------------------------------------------
+# Elegidos con log loss de 2010-2024 (búsqueda en 3 rondas; superficie plana cerca del óptimo).
+QB_ELO_PARAMS = {"k": 17, "home": 40, "regress": 0.4, "rest": 4.0}
+QB_PARAMS = {"prior": -0.10, "m": 300, "decay": 0.98, "team_mem": 0.97, "c": 0.75}
+
+
+def build_qb_model(sched: pl.DataFrame) -> tuple[elo.EloParams, qb.QBParams]:
+    qp = qb.QBParams(**QB_PARAMS)
+    p = elo.EloParams(**QB_ELO_PARAMS)
+    p.elo_per_point = fit_elo_per_point(evaluate(sched, p, qp))
+    return p, qp
+
+
+def save_qb_model(p: elo.EloParams, qp: qb.QBParams, path: Path = ROOT / "config" / "elo_qb_params.json") -> None:
+    path.write_text(json.dumps({"elo": p.to_dict(), "qb": qp.to_dict()}, indent=2))
+
+
+def load_qb_model(path: Path = ROOT / "config" / "elo_qb_params.json") -> tuple[elo.EloParams, qb.QBParams]:
+    d = json.loads(path.read_text())
+    return elo.EloParams(**d["elo"]), qb.QBParams(**d["qb"])

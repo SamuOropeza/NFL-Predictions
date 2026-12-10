@@ -1,0 +1,18 @@
+{
+  "elo": {
+    "k": 17,
+    "home": 40,
+    "regress": 0.4,
+    "rest": 4.0,
+    "playoff_mult": 1.2,
+    "elo_per_point": 23.00909330406746,
+    "mean": 1505.0
+  },
+  "qb": {
+    "prior": -0.1,
+    "m": 300,
+    "decay": 0.98,
+    "team_mem": 0.97,
+    "c": 0.75
+  }
+}

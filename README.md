@@ -81,11 +81,12 @@ cd ..
 python scripts/auditar_datos.py
 ```
 
-## Predicción semanal (Elo base)
+## Predicción semanal
 
 ```
 cd src
-python -m nflpred.predict --week 14
+python -m nflpred.predict --week 15                # modelo principal: Elo + ajuste por QB
+python -m nflpred.predict --week 15 --model elo    # Elo base, como referencia
 ```
 
-Genera `predictions/2026/semana_14_elo.csv` (no se sobrescribe: es la bitácora en vivo) y el ranking Elo de esa semana. Los resultados del backtest están en [`reports/elo_baseline.md`](reports/elo_baseline.md).
+Genera `predictions/2026/semana_XX_<modelo>.csv` (no se sobrescribe: es la bitácora en vivo) y el ranking de esa semana. Resultados del backtest: [`reports/elo_baseline.md`](reports/elo_baseline.md) y [`reports/elo_qb.md`](reports/elo_qb.md).

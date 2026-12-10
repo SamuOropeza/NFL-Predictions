@@ -54,9 +54,13 @@ def run(games: pl.DataFrame, p: EloParams = EloParams()) -> tuple[pl.DataFrame, 
 
     `games` = schedules de nflverse. Partidos sin resultado se predicen con los
     ratings actuales y no actualizan nada.
+    Si `games` trae la columna `adj_home_pts` (p. ej. ajuste por QB), se suma a la
+    diferencia en puntos antes de predecir y también cuenta en la actualización:
+    perder con un suplente castiga menos el rating del equipo.
     Devuelve (predicciones por partido, ratings finales).
     """
     g = games.sort(["season", "gameday", "gametime", "game_id"])
+    has_adj = "adj_home_pts" in g.columns
     ratings: dict[str, float] = {}
     season = None
     rows = []
@@ -76,6 +80,8 @@ def run(games: pl.DataFrame, p: EloParams = EloParams()) -> tuple[pl.DataFrame, 
         if r["home_rest"] is not None and r["away_rest"] is not None:
             rest = p.rest * max(-7, min(7, r["home_rest"] - r["away_rest"]))
         diff = eh - ea + hfa + rest
+        if has_adj and r["adj_home_pts"] is not None:
+            diff += r["adj_home_pts"] * p.elo_per_point
         if r["game_type"] in PLAYOFFS:
             diff *= p.playoff_mult
 
