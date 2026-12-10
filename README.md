@@ -17,6 +17,21 @@ Abre **`notebooks/panel_semanal.ipynb`** en VS Code (extensión Jupyter) o con `
 Para un partido ya jugado: `panel.ver_partido("SEA", week=13)` muestra el resultado, el box score y lo que predijimos.
 Todas las funciones del panel están en `src/nflpred/panel.py`.
 
+## Automatización (GitHub Actions)
+
+`.github/workflows/predicciones.yml` corre `scripts/ciclo_semanal.py` en GitHub, sin tu compu:
+
+| Cuándo (CDMX) | Para qué |
+|---|---|
+| Martes 09:17 | Resultados de la semana anterior y predicciones de la nueva |
+| Miércoles 16:17 | Props con el reporte final de lesiones del jueves |
+| Sábado 09:17 | Props con el reporte final para sábado, domingo y lunes |
+
+Cada corrida actualiza `reports/en_vivo.md` (¿cómo vamos?) y hace commit de las predicciones. La hora del commit prueba que se predijo antes del kickoff. Si nflverse todavía no publica todos los datos, la corrida no predice y espera a la siguiente.
+
+- **Correrlo a mano:** pestaña *Actions* → *Predicciones semanales* → *Run workflow*.
+- **Antes de hacer cambios tú:** `git pull`, porque el bot sube commits al repo.
+
 ## Idea
 
 Tres capas que se alimentan entre sí:

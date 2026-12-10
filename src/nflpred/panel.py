@@ -114,6 +114,8 @@ def _ultimos_props(week: int, season: int, antes_de_kickoff: bool) -> pl.DataFra
     if not files:
         return None
     df = pl.concat([pl.read_csv(f, infer_schema_length=None) for f in files], how="diagonal_relaxed")
+    # archivos viejos traen NaN en vez de vacío (NaN pasa cualquier filtro ">=" en polars)
+    df = df.with_columns(pl.col(pl.Float64).fill_nan(None))
     if antes_de_kickoff:
         df = df.filter(pl.col("antes_del_kickoff"))
     if df.is_empty():
@@ -246,7 +248,7 @@ def evaluar_en_vivo(season: int = TEMPORADA) -> dict[str, pl.DataFrame]:
         files = sorted(glob.glob(str(_pred_dir(season) / f"semana_*_{model}.csv")))
         if not files:
             continue
-        p = pl.concat([pl.read_csv(f) for f in files]).filter(pl.col("antes_del_kickoff"))
+        p = pl.concat([pl.read_csv(f) for f in files], how="diagonal_relaxed").filter(pl.col("antes_del_kickoff"))
         d = p.join(s.select("game_id", "week", "result"), on="game_id").filter(
             pl.col("result").is_not_null() & (pl.col("result") != 0))
         if d.is_empty():

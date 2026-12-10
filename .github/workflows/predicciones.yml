@@ -1,0 +1,70 @@
+# Predicciones automáticas: actualiza datos, predice partidos y props, y hace commit.
+# El commit deja en GitHub la hora exacta: prueba de que se predijo antes del kickoff.
+name: Predicciones semanales
+
+on:
+  schedule:
+    # Horas en UTC (CDMX = UTC-6). GitHub puede retrasar unos minutos las corridas programadas.
+    - cron: "17 15 * * 2"   # martes 09:17 CDMX: resultados de la semana anterior + nueva semana
+    - cron: "17 22 * * 3"   # miércoles 16:17 CDMX: reporte final para el jueves
+    - cron: "17 15 * * 6"   # sábado 09:17 CDMX: reporte final para sábado, domingo y lunes
+  workflow_dispatch:          # botón "Run workflow" en la pestaña Actions
+    inputs:
+      week:
+        description: "Semana a predecir (vacío = automática)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: predicciones
+  cancel-in-progress: false
+
+jobs:
+  predecir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-ci.txt
+
+      - name: Instalar dependencias
+        run: pip install -r requirements-ci.txt
+
+      # El historial (2010-2025) casi no cambia: se guarda en caché entre corridas
+      # y cada vez solo se vuelve a bajar la temporada actual.
+      - name: Caché de datos
+        uses: actions/cache@v4
+        with:
+          path: data/raw
+          key: nflverse-raw-${{ github.run_id }}
+          restore-keys: nflverse-raw-
+
+      - name: Ciclo semanal
+        env:
+          WEEK: ${{ github.event.inputs.week }}
+        run: |
+          if [ -n "$WEEK" ]; then
+            python scripts/ciclo_semanal.py --week "$WEEK"
+          else
+            python scripts/ciclo_semanal.py
+          fi
+
+      - name: Commit de predicciones
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add predictions reports
+          if git diff --cached --quiet; then
+            echo "Sin cambios que guardar."
+          else
+            git commit -m "Predicciones automáticas $(TZ=America/Mexico_City date '+%Y-%m-%d %H:%M') CDMX"
+            git push
+          fi

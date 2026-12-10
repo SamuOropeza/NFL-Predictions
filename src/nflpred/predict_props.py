@@ -94,7 +94,7 @@ def run(season: int, week: int) -> pl.DataFrame:
     now = datetime.now(ET)
     kick = sched.filter((pl.col("season") == season) & (pl.col("week") == week)).select(
         "game_id", pl.concat_str([pl.col("gameday"), pl.lit("T"), pl.col("gametime")]).alias("kickoff_et"))
-    out = (wk.with_columns(**{k: pl.Series(v) for k, v in cols.items()})
+    out = (wk.with_columns(**{k: pl.Series(v, nan_to_null=True) for k, v in cols.items()})
            .join(kick, on="game_id")
            .join(inj.select(pl.col("gsis_id").alias("player_id"), "report_status", "practice_status"),
                  on="player_id", how="left")
