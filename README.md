@@ -2,7 +2,7 @@
 
 Pronósticos de la NFL con estadística y machine learning: resultado de partidos (ganador, spread, total) y estadísticas de jugadores (pases, recepciones, carreras, touchdowns).
 
-El flujo completo, paso a paso, está en [`FLUJO.txt`](FLUJO.txt).
+El flujo completo, paso a paso, está en [`FLUJO.txt`](FLUJO.txt). Las fuentes de datos y su cobertura están en [`FUENTES_DE_DATOS.md`](FUENTES_DE_DATOS.md).
 
 ## Idea
 
@@ -23,6 +23,7 @@ El benchmark a vencer es la línea de cierre del mercado.
 ```
 NFL-Predictions/
 ├── FLUJO.txt                 # diagrama de flujo del proyecto
+├── FUENTES_DE_DATOS.md       # de dónde sale cada dato y qué falta
 ├── config/settings.yaml      # temporadas train/val/test/live e hiperparámetros
 ├── data/
 │   ├── raw/                  # descargas (no se versionan)
@@ -37,6 +38,7 @@ NFL-Predictions/
 │   ├── evaluate/             # backtest walk-forward y métricas
 │   └── predict.py            # pipeline semanal
 ├── predictions/2026/         # predicciones guardadas antes de cada partido
+├── scripts/auditar_datos.py  # verifica cobertura y frescura de las fuentes
 ├── notebooks/
 └── tests/
 ```
@@ -55,4 +57,11 @@ NFL-Predictions/
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
+```
+
+## Descargar datos
+
+```bash
+cd src && python -m nflpred.ingest.nflverse --seasons 2010-2026
+python scripts/auditar_datos.py   # revisar que todo esté al día
 ```

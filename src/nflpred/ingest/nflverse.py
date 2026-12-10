@@ -1,2 +1,118 @@
-"""Descarga de datos nflverse vía nflreadpy: play-by-play, schedules, rosters,
-depth charts, lesiones, snap counts, Next Gen Stats. Guarda en data/raw/."""
+"""Descarga de datos nflverse vía nflreadpy y guardado en data/raw/ como parquet.
+
+Uso:
+    python -m nflpred.ingest.nflverse --seasons 2010-2026
+    python -m nflpred.ingest.nflverse --seasons 2026 --only schedules pbp injuries
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+import nflreadpy as nfl
+import polars as pl
+
+RAW = Path(__file__).resolve().parents[3] / "data" / "raw"
+
+# nombre -> (función, primera temporada, ¿acepta temporadas?, argumentos extra)
+# Rangos verificados con scripts/auditar_datos.py el 2026-12-09.
+LAST_SEASON = {"participation": 2025}
+PER_SEASON = {"depth_charts"}  # formato cambió en 2025: se baja por temporada y se agrega `season`
+
+DATASETS = {
+    # Partidos y contexto
+    "schedules":         (nfl.load_schedules,      1999, True, {}),  # resultados, spread, total, moneyline, clima, QBs, HC
+    "officials":         (nfl.load_officials,      2015, True, {}),
+    # Jugadas
+    "pbp":               (nfl.load_pbp,            1999, True, {}),  # EPA, WP, CPOE, success, xpass por jugada
+    "participation":     (nfl.load_participation,  2016, True, {}),  # personal en el campo (solo hasta 2025)
+    "ftn_charting":      (nfl.load_ftn_charting,   2022, True, {}),  # play-action, RPO, blitz, presión
+    # Jugadores
+    "player_stats":      (nfl.load_player_stats,   1999, True, {}),  # stats semanales por jugador (props)
+    "ngs_passing":       (nfl.load_nextgen_stats,  2016, True, {"stat_type": "passing"}),
+    "ngs_receiving":     (nfl.load_nextgen_stats,  2016, True, {"stat_type": "receiving"}),
+    "ngs_rushing":       (nfl.load_nextgen_stats,  2016, True, {"stat_type": "rushing"}),
+    "pfr_pass":          (nfl.load_pfr_advstats,   2018, True, {"stat_type": "pass"}),
+    "pfr_rush":          (nfl.load_pfr_advstats,   2018, True, {"stat_type": "rush"}),
+    "pfr_rec":           (nfl.load_pfr_advstats,   2018, True, {"stat_type": "rec"}),
+    "pfr_def":           (nfl.load_pfr_advstats,   2018, True, {"stat_type": "def"}),
+    "snap_counts":       (nfl.load_snap_counts,    2013, True, {}),  # % de snaps: rol real del jugador
+    # Plantilla y disponibilidad
+    "rosters_weekly":    (nfl.load_rosters_weekly, 2002, True, {}),
+    "depth_charts":      (nfl.load_depth_charts,   2001, True, {}),  # titular vs reemplazo
+    "injuries":          (nfl.load_injuries,       2009, True, {}),  # reporte oficial de lesiones
+    # Movimientos y proyección a futuro
+    "trades":            (nfl.load_trades,         None, False, {}),
+    "draft_picks":       (nfl.load_draft_picks,    1980, True, {}),  # prior para novatos
+    "combine":           (nfl.load_combine,        2000, True, {}),
+    "contracts":         (nfl.load_contracts,      None, False, {}),
+    "players":           (nfl.load_players,        None, False, {}),  # tabla maestra: ids, posición, nacimiento
+    "teams":             (nfl.load_teams,          None, False, {}),
+}
+
+
+def download(name: str, seasons: list[int]) -> Path:
+    fn, first, by_season, kw = DATASETS[name]
+    if by_season:
+        last = LAST_SEASON.get(name, 9999)
+        valid = [s for s in seasons if (first is None or s >= first) and s <= last]
+        if not valid:
+            raise ValueError(f"{name}: sin datos para {seasons} (rango {first}-{last})")
+        if name in PER_SEASON:
+            df = _per_season(fn, valid, kw)
+        else:
+            try:
+                df = fn(valid, **kw)
+            except pl.exceptions.SchemaError:
+                # nflreadpy falla al unir temporadas con zonas horarias distintas
+                # ("UTC" vs "Etc/UTC"): se baja una por una y se normaliza a UTC.
+                df = _per_season(fn, valid, kw)
+    else:
+        df = fn(**kw)
+    RAW.mkdir(parents=True, exist_ok=True)
+    out = RAW / f"{name}.parquet"
+    df.write_parquet(out)
+    return out
+
+
+def _per_season(fn, seasons: list[int], kw: dict) -> pl.DataFrame:
+    parts = []
+    for s in seasons:
+        d = _utc(fn([s], **kw))
+        if "season" not in d.columns:
+            d = d.with_columns(pl.lit(s, dtype=pl.Int32).alias("season"))
+        parts.append(d)
+    return pl.concat(parts, how="diagonal_relaxed")
+
+
+def _utc(df: pl.DataFrame) -> pl.DataFrame:
+    return df.with_columns(
+        pl.col(c).dt.convert_time_zone("UTC")
+        for c, t in df.schema.items()
+        if isinstance(t, pl.Datetime) and t.time_zone is not None
+    )
+
+
+def _parse_seasons(text: str) -> list[int]:
+    if "-" in text:
+        a, b = map(int, text.split("-"))
+        return list(range(a, b + 1))
+    return [int(x) for x in text.split(",")]
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("--seasons", default=f"2010-{nfl.get_current_season()}")
+    p.add_argument("--only", nargs="*", default=list(DATASETS))
+    args = p.parse_args()
+    seasons = _parse_seasons(args.seasons)
+    failed = []
+    for name in args.only:
+        try:
+            path = download(name, seasons)
+            print(f"ok     {name:16s} -> {path.name}")
+        except Exception as e:  # sigue con el resto y reporta al final
+            failed.append(name)
+            print(f"ERROR  {name:16s} {type(e).__name__}: {str(e)[:80]}")
+    if failed:
+        raise SystemExit(f"Fallaron: {', '.join(failed)}")
