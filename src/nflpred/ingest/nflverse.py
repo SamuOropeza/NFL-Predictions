@@ -7,6 +7,8 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import os
+import time
 from pathlib import Path
 
 import nflreadpy as nfl
@@ -53,8 +55,45 @@ DATASETS = {
 }
 
 
+HISTORY_START = 2010  # inicio del historial que usan los modelos
+
+
+def readable(path: Path) -> bool:
+    """¿El parquet está completo? (un archivo cortado no tiene el pie con el esquema)."""
+    try:
+        pl.read_parquet_schema(path)
+        return True
+    except Exception:
+        return False
+
+
+def full_range(name: str, until: int) -> list[int]:
+    first = DATASETS[name][1] or HISTORY_START
+    return list(range(max(first, HISTORY_START), until + 1))
+
+
+def _atomic_write(df: pl.DataFrame, out: Path) -> None:
+    """Escribe a un temporal y lo renombra: si algo interrumpe, el archivo anterior queda intacto.
+    En Windows, OneDrive o un antivirus pueden bloquear el archivo un momento: se reintenta."""
+    tmp = out.with_name(out.name + ".tmp")
+    df.write_parquet(tmp)
+    for i in range(10):
+        try:
+            os.replace(tmp, out)
+            return
+        except PermissionError:
+            time.sleep(1 + i)
+    raise PermissionError(f"No se pudo reemplazar {out.name} (¿OneDrive o un antivirus lo tiene bloqueado?)")
+
+
 def download(name: str, seasons: list[int]) -> Path:
     fn, first, by_season, kw = DATASETS[name]
+    out = RAW / f"{name}.parquet"
+    if by_season and out.exists() and not readable(out):
+        # archivo dañado (descarga interrumpida, sincronización de OneDrive...): se rehace completo
+        print(f"  {name}.parquet está dañado: se vuelve a bajar completo")
+        out.unlink()
+        seasons = full_range(name, max(seasons))
     if by_season:
         if name in FULL_HISTORY:
             seasons = list(range(first, max(seasons) + 1))
@@ -74,7 +113,6 @@ def download(name: str, seasons: list[int]) -> Path:
     else:
         df = fn(**kw)
     RAW.mkdir(parents=True, exist_ok=True)
-    out = RAW / f"{name}.parquet"
     # Actualización parcial: solo se reemplazan las temporadas descargadas,
     # el resto del historial se conserva (antes se sobrescribía todo el archivo).
     if by_season and out.exists() and "season" in df.columns:
@@ -83,7 +121,7 @@ def download(name: str, seasons: list[int]) -> Path:
             new_seasons = df["season"].cast(pl.Int64).unique().to_list()
             old = old.filter(~pl.col("season").cast(pl.Int64).is_in(new_seasons))
             df = pl.concat([_utc(old), _utc(df)], how="diagonal_relaxed")
-    df.write_parquet(out)
+    _atomic_write(df, out)
     return out
 
 

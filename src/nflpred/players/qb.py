@@ -32,9 +32,31 @@ class QBParams:
     decay: float = 0.97    # λ por partido jugado por ese QB
     team_mem: float = 0.8  # memoria del "QB habitual" del equipo, por partido
     c: float = 1.0         # escala del ajuste (0 = sin ajuste)
+    season_reset: float = 0.0  # A: en el 1er partido de cada temporada, el QB habitual se mueve
+                               #    esta fracción hacia el titular de hoy (0 = memoria entre temporadas)
+    draft_prior: bool = False  # B: el prior de un QB nuevo depende de su posición de draft
 
     def to_dict(self) -> dict:
         return asdict(self)
+
+
+# B: EPA/dropback de un QB en sus primeros 300 dropbacks según su pick
+# (QBs draftados 2010-2023; ver reports/elo_qb.md). Más allá del pick 100 ≈ nivel de reemplazo.
+DRAFT_PRIOR_BINS = [(40, -0.010), (100, -0.040)]
+
+
+def draft_picks() -> dict[str, int]:
+    d = pl.read_parquet(RAW / "draft_picks.parquet", columns=["gsis_id", "pick", "position"])
+    d = d.filter((pl.col("position") == "QB") & pl.col("gsis_id").is_not_null())
+    return dict(zip(d["gsis_id"].to_list(), d["pick"].to_list()))
+
+
+def prior_for(q: str | None, p: "QBParams", picks: dict[str, int] | None) -> float:
+    if p.draft_prior and picks is not None and q in picks:
+        for limit, val in DRAFT_PRIOR_BINS:
+            if picks[q] <= limit:
+                return val
+    return p.prior
 
 
 def qb_games(pbp: pl.DataFrame | None = None) -> pl.DataFrame:
@@ -49,8 +71,11 @@ def qb_games(pbp: pl.DataFrame | None = None) -> pl.DataFrame:
     )
 
 
-def adjustments(sched: pl.DataFrame, qg: pl.DataFrame, p: QBParams) -> pl.DataFrame:
+def adjustments(sched: pl.DataFrame, qg: pl.DataFrame, p: QBParams,
+                picks: dict[str, int] | None = None) -> pl.DataFrame:
     """Ajuste en puntos (perspectiva local) para cada partido, con info previa al partido."""
+    if p.draft_prior and picks is None:
+        picks = draft_picks()
     by_game: dict[str, list[tuple[str, float, int]]] = {}
     for gid, qid, epa, n in qg.iter_rows():
         by_game.setdefault(gid, []).append((qid, epa, n))
@@ -58,21 +83,31 @@ def adjustments(sched: pl.DataFrame, qg: pl.DataFrame, p: QBParams) -> pl.DataFr
     S: dict[str, float] = {}
     N: dict[str, float] = {}
     team_base: dict[str, float] = {}
+    team_season: dict[str, int] = {}
 
     def value(q: str | None) -> float:
+        pr = prior_for(q, p, picks)
         if q is None:
-            return p.prior
-        return (S.get(q, 0.0) + p.m * p.prior) / (N.get(q, 0.0) + p.m)
+            return pr
+        return (S.get(q, 0.0) + p.m * pr) / (N.get(q, 0.0) + p.m)
+
+    def base(team: str, v: float, season: int) -> float:
+        b = team_base.get(team, v)
+        if p.season_reset and team_season.get(team) not in (None, season):
+            b = (1 - p.season_reset) * b + p.season_reset * v   # A: nueva temporada
+        return b
 
     rows = []
     g = sched.sort(["season", "gameday", "gametime", "game_id"])
-    for r in g.select("game_id", "home_team", "away_team", "home_qb_id", "away_qb_id").iter_rows(named=True):
+    for r in g.select("game_id", "season", "home_team", "away_team", "home_qb_id", "away_qb_id").iter_rows(named=True):
         vh, va = value(r["home_qb_id"]), value(r["away_qb_id"])
-        bh = team_base.get(r["home_team"], vh)
-        ba = team_base.get(r["away_team"], va)
+        bh = base(r["home_team"], vh, r["season"])
+        ba = base(r["away_team"], va, r["season"])
         adj_h = p.c * DROPBACKS_PER_GAME * (vh - bh)
         adj_a = p.c * DROPBACKS_PER_GAME * (va - ba)
         rows.append({"game_id": r["game_id"], "qb_val_home": vh, "qb_val_away": va,
+                     "qb_base_home": bh, "qb_base_away": ba,
+                     "qb_adj_home_side": adj_h, "qb_adj_away_side": adj_a,
                      "qb_adj_home_pts": adj_h - adj_a})
 
         plays = by_game.get(r["game_id"])
@@ -84,6 +119,7 @@ def adjustments(sched: pl.DataFrame, qg: pl.DataFrame, p: QBParams) -> pl.DataFr
         # el QB habitual se mueve hacia el valor del titular que jugó
         team_base[r["home_team"]] = p.team_mem * bh + (1 - p.team_mem) * vh
         team_base[r["away_team"]] = p.team_mem * ba + (1 - p.team_mem) * va
+        team_season[r["home_team"]] = team_season[r["away_team"]] = r["season"]
 
     return pl.DataFrame(rows)
 

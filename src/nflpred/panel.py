@@ -37,8 +37,29 @@ def _pred_dir(season: int) -> Path:
 # ---------------------------------------------------------------------------
 # Datos
 # ---------------------------------------------------------------------------
+def verificar_datos(reparar: bool = True) -> list[str]:
+    """Revisa que cada archivo de data/raw esté completo; si `reparar`, rehace los dañados."""
+    malos = [f.stem for f in sorted(RAW.glob("*.parquet")) if not nflverse.readable(f)]
+    for f in RAW.glob("*.parquet.tmp"):   # restos de una escritura interrumpida
+        f.unlink()
+    if not malos:
+        print("Datos: todos los archivos están completos.")
+        return []
+    print("Archivos dañados:", ", ".join(malos))
+    if reparar:
+        for name in malos:
+            if name in nflverse.DATASETS:
+                (RAW / f"{name}.parquet").unlink()
+                by_season = nflverse.DATASETS[name][2]
+                nflverse.download(name, nflverse.full_range(name, TEMPORADA) if by_season else [TEMPORADA])
+                print(f"  reparado: {name}")
+    return malos
+
+
 def actualizar_datos(season: int = TEMPORADA, datasets: list[str] = ACTUALIZABLES) -> None:
-    """Descarga solo la temporada indicada y la mezcla con el historial."""
+    """Descarga solo la temporada indicada y la mezcla con el historial.
+    Antes revisa que los archivos estén completos y repara los dañados."""
+    verificar_datos()
     for name in datasets:
         nflverse.download(name, [season])
         print(f"ok  {name}")
@@ -83,15 +104,54 @@ def predecir_partidos(week: int, season: int = TEMPORADA, guardar: bool = True) 
                 table.write_csv(f.parent / f"ratings_{model}_antes_semana_{week:02d}.csv")
                 print(f"{f.name}: guardado")
         out[model] = df
-    m = out["elo_qb"]
-    return m.select(
-        "kickoff_et", "away_team", "home_team", "away_qb_name", "home_qb_name",
-        (pl.col("elo_prob_home") * 100).round(1).alias("modelo_%_local"),
-        (pl.col("mercado_prob_home") * 100).round(1).alias("mercado_%_local"),
-        pl.col("elo_spread_home").alias("modelo_spread_local"),
-        pl.col("mercado_spread_home").alias("mercado_spread_local"),
-        "ajuste_qb_pts_local", "pick_ats",
-    )
+    return tabla_partidos(out["elo_qb"], season, week)
+
+
+COMPONENTES = ["equipos_pts", "localia_pts", "descanso_pts", "qb_cambio_local_pts", "qb_cambio_visita_pts"]
+
+
+def _linea(team: str, pts: float) -> str:
+    return f"{team} {pts:+.1f}"
+
+
+def tabla_partidos(m: pl.DataFrame, season: int, week: int) -> pl.DataFrame:
+    """Tabla legible. Todas las columnas de puntos: + favorece al LOCAL.
+
+    spread_modelo / spread_mercado: el favorito y por cuántos (formato de casa: 'DET -13.0').
+    equipos:       diferencia de calidad de los equipos completos (Elo), INCLUYE a sus QBs habituales.
+    localia, descanso: ventaja de jugar en casa y de días de descanso.
+    cambio_qb_*:   solo si el QB de hoy es mejor/peor que el QB HABITUAL de ese equipo
+                   (≈ 0 si juega el titular de siempre). No es "Goff vs Ward".
+    lado_vs_spread: el lado que el modelo ve mejor que la línea del mercado. No es el ganador:
+                   'WAS +3.0' = el modelo cree que WAS pierde por menos de 3 (o gana).
+    """
+    if not set(COMPONENTES) <= set(m.columns):   # archivos guardados antes del desglose
+        comp, _ = predict.predict_week(season, week, "elo_qb")
+        m = m.join(comp.select("game_id", *COMPONENTES, pl.col("elo_spread_home").alias("_chk")), on="game_id")
+        changed = m.filter((pl.col("_chk") - pl.col("elo_spread_home")).abs() > 0.05).height
+        if changed:
+            print(f"Aviso: en {changed} partidos el desglose recalculado no coincide con lo guardado "
+                  "(cambió el QB titular o los datos desde entonces).")
+    rows = []
+    for r in m.sort("kickoff_et").iter_rows(named=True):
+        h, a, ph = r["home_team"], r["away_team"], r["elo_prob_home"]
+        win, pwin = (h, ph) if ph >= 0.5 else (a, 1 - ph)
+        mk = r["mercado_prob_home"]
+        mk_win = None if mk is None else (mk if win == h else 1 - mk)
+        sm, sl = r["elo_spread_home"], r["mercado_spread_home"]
+        fav = lambda x: "pick'em" if x is None or abs(x) < 0.05 else (f"{h} {-x:.1f}" if x > 0 else f"{a} {x:.1f}")
+        lado = None if sl is None else (_linea(h, -sl) if r["pick_ats"] == h else _linea(a, sl))
+        rows.append({
+            "partido": f"{a} @ {h}", "QBs (visita vs local)": f"{r['away_qb_name']} vs {r['home_qb_name']}",
+            "gana_modelo": win, "prob_modelo_%": round(100 * pwin, 1),
+            "prob_mercado_%": None if mk_win is None else round(100 * mk_win, 1),
+            "spread_modelo": fav(sm), "spread_mercado": fav(sl),
+            "equipos": r["equipos_pts"], "localia": r["localia_pts"], "descanso": r["descanso_pts"],
+            "cambio_qb_local": r["qb_cambio_local_pts"], "cambio_qb_visita": r["qb_cambio_visita_pts"],
+            "lado_vs_spread": lado,
+        })
+    return pl.DataFrame(rows).with_columns(
+        pl.col("equipos", "localia", "descanso", "cambio_qb_local", "cambio_qb_visita").round(1))
 
 
 def predecir_props(week: int, season: int = TEMPORADA, guardar: bool = True) -> pl.DataFrame:

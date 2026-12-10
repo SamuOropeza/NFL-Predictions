@@ -47,9 +47,11 @@ def predict_week(season: int, week: int, model: str = "elo_qb") -> tuple[pl.Data
         games = bt.with_qb_adjustment(games, qp)
     preds, ratings = elo.run(games, p)
     if qp is not None:
-        preds = preds.join(games.select("game_id", "adj_home_pts", "home_qb_name", "away_qb_name"), on="game_id")
+        preds = preds.join(games.select("game_id", "adj_home_pts", "qb_adj_home_side", "qb_adj_away_side",
+                                        "home_qb_name", "away_qb_name"), on="game_id")
     else:
-        preds = preds.with_columns(pl.lit(None, dtype=pl.Float64).alias("adj_home_pts"))
+        preds = preds.with_columns(pl.lit(None, dtype=pl.Float64).alias("adj_home_pts"),
+                                   pl.lit(0.0).alias("qb_adj_home_side"), pl.lit(0.0).alias("qb_adj_away_side"))
     now = datetime.now(ET)
     base = target.drop("home_qb_name", "away_qb_name") if qp is not None else target
     out = (
@@ -62,6 +64,17 @@ def predict_week(season: int, week: int, model: str = "elo_qb") -> tuple[pl.Data
             (pl.col("elo_prob_home") - pl.col("mkt_prob_home")).alias("ventaja_vs_mercado"),
             pl.when(pl.col("elo_spread_home") > pl.col("spread_line"))
               .then(pl.col("home_team")).otherwise(pl.col("away_team")).alias("pick_ats"),
+            # Desglose del spread del modelo, en puntos; + favorece al local. La suma = elo_spread_home.
+            pl.when(pl.col("game_type").is_in(list(elo.PLAYOFFS))).then(p.playoff_mult).otherwise(1.0).alias("_mult"),
+        )
+        .with_columns(
+            ((pl.col("elo_home_pre") - pl.col("elo_away_pre")) / p.elo_per_point * pl.col("_mult")).alias("equipos_pts"),
+            (pl.when(pl.col("location") == "Neutral").then(0.0).otherwise(p.home) / p.elo_per_point
+             * pl.col("_mult")).alias("localia_pts"),
+            (p.rest * (pl.col("home_rest") - pl.col("away_rest")).clip(-7, 7).fill_null(0) / p.elo_per_point
+             * pl.col("_mult")).alias("descanso_pts"),
+            (pl.col("qb_adj_home_side") * pl.col("_mult")).alias("qb_cambio_local_pts"),
+            (-pl.col("qb_adj_away_side") * pl.col("_mult")).alias("qb_cambio_visita_pts"),
         )
         .with_columns(
             pl.col("kickoff_et").map_elements(lambda k: datetime.fromisoformat(k) > now, return_dtype=pl.Boolean)
@@ -77,7 +90,10 @@ def predict_week(season: int, week: int, model: str = "elo_qb") -> tuple[pl.Data
             pl.col("spread_line").alias("mercado_spread_home"),
             pl.col("mkt_prob_home").round(4).alias("mercado_prob_home"),
             pl.col("ventaja_vs_mercado").round(4),
-            "pick_ats", "antes_del_kickoff", "generado_et",
+            "pick_ats",
+            *[pl.col(c).round(2) for c in ("equipos_pts", "localia_pts", "descanso_pts",
+                                           "qb_cambio_local_pts", "qb_cambio_visita_pts")],
+            "antes_del_kickoff", "generado_et",
         )
         .sort("kickoff_et")
     )

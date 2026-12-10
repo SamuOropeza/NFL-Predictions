@@ -46,3 +46,19 @@ La diferencia media contra el mercado baja de **6.1 a 3.1 puntos de probabilidad
 - Solo usa dropbacks. Las carreras diseñadas del QB todavía no cuentan (subestima a QBs corredores).
 - Los novatos arrancan en nivel de reemplazo. Un prior por posición de draft los mejoraría (`players/projection.py`).
 - En el backtest se usa el titular que realmente jugó. En vivo se usa el titular proyectado por nflverse, que puede cambiar con el reporte de lesiones del viernes.
+
+## Pruebas rechazadas (2026-12-10)
+
+Dos ideas que sonaban razonables y que los datos rechazaron. El código queda en `players/qb.py` como opciones apagadas (`season_reset`, `draft_prior`) para retomarlas cuando exista el rating de equipo por eficiencia.
+
+**A. Reiniciar el "QB habitual" cada temporada** (caso KC @ CIN: Burrow +1.4 porque el QB habitual de CIN todavía incluye a los suplentes de 2025).
+- Entrenamiento: reinicio de 25% → empate (0.6226 contra 0.6226). Reinicios mayores empeoran (100% → 0.6254).
+- Validación + prueba: peor (0.6125 contra 0.6113). En las semanas 1–2, donde debería ayudar, z = −1.9.
+- **Por qué falla:** el Elo también arrastra la temporada anterior. CIN entra a la semana 14 en el lugar 13 del Elo pese a ir 8-4, porque carga las derrotas de 2025 con Browning y Flacco (9 de 17 partidos). El +1.4 de Burrow compensa justo eso. No es doble conteo: es una corrección de la memoria del Elo.
+
+**B. Prior por posición de draft** (caso LAC @ LV: Mendoza, pick #1, arranca en nivel de reemplazo).
+- Los QBs de primera ronda rinden cerca del promedio en sus primeros 300 dropbacks (≈ −0.01 EPA/db). A partir del pick 100 rinden como reemplazo (−0.11).
+- Aun así, usarlo como prior **empeora** la predicción de resultados: en entrenamiento 0.6228 contra 0.6226 y, en los primeros 8 inicios de novatos de picks ≤ 100, 0.6200 contra 0.6160 (z = −1.3).
+- **Por qué falla:** los equipos con novato pierden más de lo que sugiere su EPA. El prior pesimista captura justo eso. El EPA del QB no es todo lo que cambia cuando entra un novato.
+
+**Conclusión:** las dos inconsistencias son en realidad síntomas de que el Elo mezcla QB y resto del equipo con memoria de resultados. El arreglo de fondo es el punto C: un rating de equipo por eficiencia que separe QB y resto del equipo.
