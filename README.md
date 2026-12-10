@@ -90,3 +90,19 @@ python -m nflpred.predict --week 15 --model elo    # Elo base, como referencia
 ```
 
 Genera `predictions/2026/semana_XX_<modelo>.csv` (no se sobrescribe: es la bitácora en vivo) y el ranking de esa semana. Resultados del backtest: [`reports/elo_baseline.md`](reports/elo_baseline.md) y [`reports/elo_qb.md`](reports/elo_qb.md).
+
+## Props de jugadores
+
+```
+cd src
+python -m nflpred.predict_props --week 15
+```
+
+Yardas de pase, recepción y carrera, recepciones y probabilidad de anotar, con rangos (p10–p90). Detalles y resultados: [`reports/props.md`](reports/props.md).
+
+**Actualizar solo la temporada actual** (conserva el historial):
+
+```
+cd src
+python -m nflpred.ingest.nflverse --seasons 2026 --only schedules pbp player_stats injuries rosters_weekly
+```

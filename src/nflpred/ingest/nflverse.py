@@ -2,7 +2,7 @@
 
 Uso:
     python -m nflpred.ingest.nflverse --seasons 2010-2026
-    python -m nflpred.ingest.nflverse --seasons 2026 --only schedules pbp injuries
+    python -m nflpred.ingest.nflverse --seasons 2026 --only schedules pbp injuries   # actualiza solo 2026
 """
 from __future__ import annotations
 
@@ -75,6 +75,14 @@ def download(name: str, seasons: list[int]) -> Path:
         df = fn(**kw)
     RAW.mkdir(parents=True, exist_ok=True)
     out = RAW / f"{name}.parquet"
+    # Actualización parcial: solo se reemplazan las temporadas descargadas,
+    # el resto del historial se conserva (antes se sobrescribía todo el archivo).
+    if by_season and out.exists() and "season" in df.columns:
+        old = pl.read_parquet(out)
+        if "season" in old.columns:
+            new_seasons = df["season"].cast(pl.Int64).unique().to_list()
+            old = old.filter(~pl.col("season").cast(pl.Int64).is_in(new_seasons))
+            df = pl.concat([_utc(old), _utc(df)], how="diagonal_relaxed")
     df.write_parquet(out)
     return out
 
