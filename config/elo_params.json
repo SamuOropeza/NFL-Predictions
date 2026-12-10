@@ -1,0 +1,9 @@
+{
+  "k": 20,
+  "home": 40,
+  "regress": 0.4,
+  "rest": 4.0,
+  "playoff_mult": 1.2,
+  "elo_per_point": 23.27646936382603,
+  "mean": 1505.0
+}

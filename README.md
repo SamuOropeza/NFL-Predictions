@@ -54,14 +54,38 @@ NFL-Predictions/
 
 ## Instalación
 
+Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+macOS / Linux:
+
 ```bash
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
 ## Descargar datos
 
-```bash
-cd src && python -m nflpred.ingest.nflverse --seasons 2010-2026
-python scripts/auditar_datos.py   # revisar que todo esté al día
+Desde la raíz del repo (una instrucción por línea, funciona igual en PowerShell):
+
 ```
+cd src
+python -m nflpred.ingest.nflverse --seasons 2010-2026
+cd ..
+python scripts/auditar_datos.py
+```
+
+## Predicción semanal (Elo base)
+
+```
+cd src
+python -m nflpred.predict --week 14
+```
+
+Genera `predictions/2026/semana_14_elo.csv` (no se sobrescribe: es la bitácora en vivo) y el ranking Elo de esa semana. Los resultados del backtest están en [`reports/elo_baseline.md`](reports/elo_baseline.md).

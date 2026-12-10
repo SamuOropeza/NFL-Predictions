@@ -17,7 +17,9 @@ RAW = Path(__file__).resolve().parents[3] / "data" / "raw"
 # nombre -> (función, primera temporada, ¿acepta temporadas?, argumentos extra)
 # Rangos verificados con scripts/auditar_datos.py el 2026-12-09.
 LAST_SEASON = {"participation": 2025}
-PER_SEASON = {"depth_charts"}  # formato cambió en 2025: se baja por temporada y se agrega `season`
+PER_SEASON = {"depth_charts"}
+# El Elo necesita historia previa para "calentar" ratings: schedules siempre desde 1999 (archivo pequeño).
+FULL_HISTORY = {"schedules"}  # formato cambió en 2025: se baja por temporada y se agrega `season`
 
 DATASETS = {
     # Partidos y contexto
@@ -54,6 +56,8 @@ DATASETS = {
 def download(name: str, seasons: list[int]) -> Path:
     fn, first, by_season, kw = DATASETS[name]
     if by_season:
+        if name in FULL_HISTORY:
+            seasons = list(range(first, max(seasons) + 1))
         last = LAST_SEASON.get(name, 9999)
         valid = [s for s in seasons if (first is None or s >= first) and s <= last]
         if not valid:
