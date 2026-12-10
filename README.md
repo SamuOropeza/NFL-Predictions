@@ -4,6 +4,19 @@ Pronósticos de la NFL con estadística y machine learning: resultado de partido
 
 El flujo completo, paso a paso, está en [`FLUJO.txt`](FLUJO.txt). Las fuentes de datos y su cobertura están en [`FUENTES_DE_DATOS.md`](FUENTES_DE_DATOS.md).
 
+## Cómo usarlo (lo rápido)
+
+Abre **`notebooks/panel_semanal.ipynb`** en VS Code (extensión Jupyter) o con `jupyter notebook`, elige el entorno `.venv` como kernel y corre las celdas en orden.
+
+| Cuándo | Qué hacer en el notebook |
+|---|---|
+| Martes (ya hay resultados de la semana anterior) | Celdas 0 → 5: actualizar datos, predecir partidos y props, evaluar |
+| Sábado (reporte final de lesiones) | Celdas 0, 1, 2 y 4: actualizar y volver a correr los props |
+| Cualquier día | Celda 6 `ver_partido("MIN", "NE")` o celda 7 `ver_jugador("Jefferson")` |
+
+Para un partido ya jugado: `panel.ver_partido("SEA", week=13)` muestra el resultado, el box score y lo que predijimos.
+Todas las funciones del panel están en `src/nflpred/panel.py`.
+
 ## Idea
 
 Tres capas que se alimentan entre sí:
