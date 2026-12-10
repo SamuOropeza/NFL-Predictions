@@ -1,0 +1,13 @@
+nflreadpy
+polars
+pandas
+numpy
+scipy
+scikit-learn
+lightgbm
+statsmodels
+pyarrow
+pyyaml
+matplotlib
+jupyter
+pytest

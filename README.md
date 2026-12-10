@@ -1,1 +1,58 @@
 # NFL-Predictions
+
+Pronósticos de la NFL con estadística y machine learning: resultado de partidos (ganador, spread, total) y estadísticas de jugadores (pases, recepciones, carreras, touchdowns).
+
+El flujo completo, paso a paso, está en [`FLUJO.txt`](FLUJO.txt).
+
+## Idea
+
+Tres capas que se alimentan entre sí:
+
+```
+JUGADOR  →  EQUIPO  →  PARTIDO
+```
+
+- **Jugador:** valor de cada jugador sobre un reemplazo de su posición, con proyección a futuro (edad, novatos, promesas).
+- **Equipo:** fuerza latente (Elo, Filtro de Kalman) ajustada por la plantilla disponible esa semana (lesiones, trades) y por el cuerpo técnico.
+- **Partido:** fuerza de cada equipo + contexto (localía, clima, altitud, descanso, viaje), con salida probabilística.
+
+El benchmark a vencer es la línea de cierre del mercado.
+
+## Estructura
+
+```
+NFL-Predictions/
+├── FLUJO.txt                 # diagrama de flujo del proyecto
+├── config/settings.yaml      # temporadas train/val/test/live e hiperparámetros
+├── data/
+│   ├── raw/                  # descargas (no se versionan)
+│   └── processed/            # parquet limpio (no se versiona)
+├── src/nflpred/
+│   ├── ingest/               # nflverse, momios, estadios, clima
+│   ├── players/              # valor, proyección, disponibilidad
+│   ├── team/                 # elo, kalman, ajuste por plantilla, coaching
+│   ├── features/             # contexto del partido y tabla final
+│   ├── models/               # partido, props, ensemble
+│   ├── simulate/             # Monte Carlo de temporada
+│   ├── evaluate/             # backtest walk-forward y métricas
+│   └── predict.py            # pipeline semanal
+├── predictions/2026/         # predicciones guardadas antes de cada partido
+├── notebooks/
+└── tests/
+```
+
+## División temporal
+
+| Conjunto | Temporadas | Uso |
+|---|---|---|
+| Entrenamiento | 2010–2024 | ajustar modelos |
+| Validación | 2025 | hiperparámetros y pesos del ensemble |
+| Prueba | 2026, semanas 1–13 | evaluación única, sin re-ajustar |
+| En vivo | 2026, semana 14 a playoffs | predicciones guardadas antes del kickoff |
+
+## Instalación
+
+```bash
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+```

@@ -1,0 +1,136 @@
+===============================================================================
+  NFL-PREDICTIONS  ·  DIAGRAMA DE FLUJO DEL PROYECTO
+===============================================================================
+
+  Idea central: tres capas que se alimentan entre sí.
+    JUGADOR  →  EQUIPO  →  PARTIDO
+  El valor de cada jugador suma al valor del equipo; el valor del equipo,
+  más el contexto (clima, estadio, descanso, coaches), predice el partido.
+  Las predicciones de jugador (props) y de partido comparten la misma base.
+
+
+-------------------------------------------------------------------------------
+  FASE 0 · BASELINE (se prueba en vivo mientras se construye el resto)
+-------------------------------------------------------------------------------
+
+   [nflreadpy: schedules + resultados]
+                │
+                ▼
+   [Elo de equipos]  ──►  P(victoria), margen esperado
+                │
+                ▼
+   [predictions/2026/semana_XX_baseline.csv]   (se guarda ANTES del kickoff)
+
+
+-------------------------------------------------------------------------------
+  FASE 1 · INGESTA DE DATOS                                  src/nflpred/ingest
+-------------------------------------------------------------------------------
+
+   nflverse.py ─► play-by-play (EPA, WP), schedules, rosters, depth charts,
+                  lesiones, snap counts, Next Gen Stats, coaches
+   odds.py ──────► spreads, totales y líneas de props (mercado = benchmark)
+   stadiums.py ──► altitud, techo, superficie, coordenadas (tabla fija)
+   weather.py ───► temperatura, viento, humedad, precipitación
+                │
+                ▼
+           data/raw/  ──(limpieza)──►  data/processed/  (parquet)
+
+
+-------------------------------------------------------------------------------
+  FASE 2 · CAPA DE JUGADOR                                  src/nflpred/players
+-------------------------------------------------------------------------------
+
+   value.py ─────────► valor por jugador = contribución (EPA, uso, eficiencia)
+                       MENOS valor de un reemplazo típico de su posición
+                │
+   projection.py ────► curva de edad + prior por posición de draft
+                       (novatos y promesas: el prior pesa más al inicio,
+                        los datos reales lo van reemplazando)
+                │
+   availability.py ──► lesiones / trades / bajas de la semana
+                       → quién juega realmente y quién lo reemplaza
+                │
+                ▼
+   [valor de plantilla disponible por equipo, semana a semana]
+
+
+-------------------------------------------------------------------------------
+  FASE 3 · CAPA DE EQUIPO                                      src/nflpred/team
+-------------------------------------------------------------------------------
+
+   elo.py ──────► rating rápido e interpretable (baseline)
+   kalman.py ───► fuerza latente que evoluciona semana a semana
+                  (ofensiva y defensiva por separado, con incertidumbre)
+   roster.py ───► ajuste: rating base + Σ(valor de titulares disponibles
+                  − valor de sus reemplazos)   ← aquí entran lesiones/trades
+   coaching.py ─► tendencias del HC/OC/DC: % de pase sobre lo esperado,
+                  agresividad en 4ª oportunidad, ritmo, continuidad del staff
+
+
+-------------------------------------------------------------------------------
+  FASE 4 · CONTEXTO DEL PARTIDO                            src/nflpred/features
+-------------------------------------------------------------------------------
+
+   context.py ──► local/visita, descanso, viaje, husos horarios, altitud,
+                  clima, techo/superficie, racha, temporada anterior
+                  (regresada a la media)
+   build.py ────► une todo en una sola tabla: 1 fila = 1 partido,
+                  solo con información disponible ANTES del kickoff
+
+
+-------------------------------------------------------------------------------
+  FASE 5 · MODELOS                                           src/nflpred/models
+-------------------------------------------------------------------------------
+
+          ┌─────────────────────── tabla de features ───────────────────────┐
+          ▼                                                                 ▼
+   game.py                                                         props.py
+   ├─ margen  ~ Normal(μ, σ≈13.5)                                  ├─ volumen (intentos, targets,
+   ├─ total de puntos                                              │   acarreos) × eficiencia
+   └─ de ahí: P(victoria), P(cubrir spread), P(over)               ├─ yardas de pase/recepción/carrera
+          │                                                         └─ touchdowns (conteo)
+          ▼                                                                 │
+   ensemble.py ◄────────────────────────────────────────────────────────────┘
+   Combina Elo + Kalman + modelo con features (logística / gradient boosting);
+   los pesos se aprenden en validación. Props y partido deben ser coherentes
+   (si el modelo espera más puntos, los TDs esperados también suben).
+
+
+-------------------------------------------------------------------------------
+  FASE 6 · EVALUACIÓN                                      src/nflpred/evaluate
+-------------------------------------------------------------------------------
+
+   backtest.py ─► walk-forward semana a semana (nunca split aleatorio)
+   metrics.py ──► log loss, Brier, calibración, % vs spread, error en props
+                  SIEMPRE comparado contra la línea de cierre del mercado
+
+   División temporal:
+     ENTRENAMIENTO   2010 – 2024
+     VALIDACIÓN      2025            (ajuste de hiperparámetros y pesos)
+     PRUEBA          2026 sem 1-13   (una sola vez, sin re-ajustar)
+     EN VIVO         2026 sem 14-18 + playoffs   (predicción guardada antes
+                                                  de cada partido)
+
+
+-------------------------------------------------------------------------------
+  FASE 7 · SALIDA SEMANAL                                     src/nflpred/predict.py
+-------------------------------------------------------------------------------
+
+   martes:   actualizar datos de la semana anterior → re-ajustar ratings
+   jueves:   leer reporte de lesiones → recalcular valor de plantillas
+   antes de cada partido:  predecir → predictions/2026/semana_XX.csv
+   después:  comparar contra resultado y mercado → bitácora de desempeño
+
+   simulate/season.py ─► Monte Carlo del resto de temporada
+                         → P(playoffs), P(ganar división), P(Super Bowl)
+
+
+===============================================================================
+  ORDEN DE TRABAJO
+===============================================================================
+   1. Fase 0 + Fase 1 (datos y Elo)  ............ predicciones en vivo YA
+   2. Fase 3 (Kalman) + Fase 4 (contexto)  ...... modelo de partido sólido
+   3. Fase 2 (valor de jugador)  ................ lesiones y trades
+   4. Fase 5 props + coaching  .................. mercado de jugadores
+   5. Fase 6 en cada paso: nada entra al ensemble si no mejora la validación
+===============================================================================

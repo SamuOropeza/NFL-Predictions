@@ -1,0 +1,14 @@
+# División temporal (nunca se mezcla información futura)
+seasons:
+  train: [2010, 2024]
+  validation: [2025, 2025]
+  test: {season: 2026, weeks: [1, 13]}   # se evalúa UNA sola vez
+  live: {season: 2026, weeks: [14, 22]}  # 19-22 = playoffs
+
+elo:
+  k: 20
+  home_field: 48          # puntos Elo (~1.7 pts de spread), a calibrar
+  season_regression: 0.33 # regresión a la media entre temporadas
+
+game_model:
+  margin_sigma: 13.5
