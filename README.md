@@ -119,6 +119,10 @@ python -m nflpred.predict --week 15 --model elo    # Elo base, como referencia
 
 Genera `predictions/2026/semana_XX_<modelo>.csv` (no se sobrescribe: es la bitácora en vivo) y el ranking de esa semana. Resultados del backtest: [`reports/elo_baseline.md`](reports/elo_baseline.md) y [`reports/elo_qb.md`](reports/elo_qb.md).
 
+## Puntos: total, TDs y field goals
+
+`panel.predecir_puntos(15)` (celda 3b del notebook). Muestra el total propio contra la línea de over/under y, por equipo: puntos, TDs (pase / carrera / defensa o equipos especiales), FGs, P(≥3 TDs) y P(≥2 FGs). Detalles y resultados: [`reports/puntos.md`](reports/puntos.md).
+
 ## Props de jugadores
 
 ```

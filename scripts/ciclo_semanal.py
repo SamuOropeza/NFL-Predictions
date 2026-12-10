@@ -7,7 +7,7 @@ Pasos:
   1. Datos: si un archivo no existe se baja completo; si existe, solo la temporada actual.
   2. Revisión: todo partido con resultado debe estar en el play-by-play y en player_stats.
      Si nflverse aún no termina de publicar, NO se predice (la siguiente corrida lo hará).
-  3. Predicciones de partidos (no se sobrescriben) y props (archivo nuevo con fecha y hora).
+  3. Predicciones de partidos y de puntos (no se sobrescriben) y props (archivo nuevo con fecha y hora).
   4. reports/en_vivo.md: evaluación de lo guardado antes de cada kickoff.
 """
 from __future__ import annotations
@@ -79,6 +79,11 @@ def write_live_report() -> None:
         parts += ["## Partidos (Elo + QB = modelo principal; Elo = referencia)\n",
                   "Log loss: menor es mejor. ATS: % contra el spread (rentable desde 52.4%).\n",
                   _md(ev["partidos"]), ""]
+    if "puntos" in ev:
+        parts += ["## Puntos (total, TDs y FGs)\n",
+                  "Error medio del total (propio vs mercado), % de aciertos over/under del modelo propio "
+                  "y error medio de TDs por equipo.\n",
+                  _md(ev["puntos"]), ""]
     if "props" in ev:
         parts += ["## Props\n",
                   "Error medio en yardas (jugadores con rol) y % de veces que el resultado cayó "
@@ -109,5 +114,6 @@ if __name__ == "__main__":
         sys.exit(0)
     print(f"\nSemana a predecir: {week}")
     panel.predecir_partidos(week, SEASON)
+    panel.predecir_puntos(week, SEASON)
     panel.predecir_props(week, SEASON)
     write_live_report()

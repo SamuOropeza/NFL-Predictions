@@ -105,8 +105,13 @@ def run(season: int, week: int) -> pl.DataFrame:
                pl.lit(now.isoformat(timespec="seconds")).alias("generado_et"))
            .select("game_id", "kickoff_et", "team", "opp", "nombre", "position", "player_id",
                    pl.col("exp_tgt").round(1).alias("targets_esp"), pl.col("exp_carries").round(1).alias("acarreos_esp"),
-                   *cols.keys(), pl.col("p_anytime_td").round(3),
+                   *cols.keys(),
+                   # TD que ANOTA el jugador (por tierra o recibiendo); en un QB es solo por tierra
+                   pl.col("p_anytime_td").round(3),
+                   # TDs de PASE que lanza el QB (Poisson): esperados, P(≥1), P(≥2)
                    pl.col("lam_pass_td").round(2).alias("pass_td_esp"),
+                   (1 - (-pl.col("lam_pass_td")).exp()).round(3).alias("p_pase_td_1mas"),
+                   (1 - (-pl.col("lam_pass_td")).exp() * (1 + pl.col("lam_pass_td"))).round(3).alias("p_pase_td_2mas"),
                    "report_status", "practice_status", "antes_del_kickoff", "generado_et")
            .sort("kickoff_et", "game_id", "team", "position", "nombre"))
     return out

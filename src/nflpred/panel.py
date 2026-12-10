@@ -22,6 +22,7 @@ import polars as pl
 from nflpred import predict, predict_props
 from nflpred.evaluate import metrics
 from nflpred.ingest import nflverse
+from nflpred.models import scoring
 
 ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data" / "raw"
@@ -154,6 +155,49 @@ def tabla_partidos(m: pl.DataFrame, season: int, week: int) -> pl.DataFrame:
         pl.col("equipos", "localia", "descanso", "cambio_qb_local", "cambio_qb_visita").round(1))
 
 
+def predecir_puntos(week: int, season: int = TEMPORADA, guardar: bool = True) -> dict[str, pl.DataFrame]:
+    """Total del partido, TDs (por tipo) y FGs por equipo. No se sobrescribe si ya existe."""
+    f = _pred_dir(season) / f"semana_{week:02d}_puntos.csv"
+    if f.exists():
+        df = pl.read_csv(f)
+        print(f"{f.name}: ya existía (guardado {df['generado_et'][0]}), se muestra sin cambios")
+    else:
+        df = scoring.predict_week(season, week)
+        if guardar:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            df.write_csv(f)
+            print(f"{f.name}: guardado")
+    return tabla_puntos(df)
+
+
+def tabla_puntos(df: pl.DataFrame) -> dict[str, pl.DataFrame]:
+    """Dos tablas.
+
+    'totales': total_mercado (línea de over/under), total_propio (nuestro modelo, sin mercado),
+               p_over_propio (calibrada: ≈50% = no hay ventaja clara), lado_total.
+    'equipos': desglose con el mercado como referencia (lo más preciso): puntos, TDs
+               (pase / carrera / defensa-equipos especiales), FGs, P(≥3 TDs), P(≥2 FGs).
+    """
+    tot = df.select(
+        pl.concat_str([pl.col("away_team"), pl.lit(" @ "), pl.col("home_team")]).alias("partido"),
+        "total_mercado", "total_propio", (pl.col("p_over_propio") * 100).round(1).alias("p_over_%"),
+        "lado_total", "total_con_mercado")
+    rows = []
+    for r in df.iter_rows(named=True):
+        for lado, team, opp in (("visita", r["away_team"], r["home_team"]), ("local", r["home_team"], r["away_team"])):
+            rows.append({
+                "equipo": team, "rival": opp, "lado": lado,
+                "puntos": r[f"pts_esp_{lado}"], "TDs": r[f"td_esp_{lado}"],
+                "TD_pase": r[f"td_pase_esp_{lado}"], "TD_carrera": r[f"td_carrera_esp_{lado}"],
+                "TD_def_st": r[f"td_otro_esp_{lado}"], "FGs": r[f"fg_esp_{lado}"],
+                "p_3mas_TDs_%": round(100 * r[f"p_td_3mas_{lado}"], 1),
+                "p_2mas_FGs_%": round(100 * r[f"p_fg_2mas_{lado}"], 1),
+            })
+    eq = pl.DataFrame(rows).with_columns(
+        pl.col("puntos").round(1), pl.col("TDs", "TD_pase", "TD_carrera", "TD_def_st", "FGs").round(2))
+    return {"totales": tot, "equipos": eq}
+
+
 def predecir_props(week: int, season: int = TEMPORADA, guardar: bool = True) -> pl.DataFrame:
     """Corre los props con el roster y reporte de lesiones más recientes.
     Cada corrida se guarda aparte con fecha y hora."""
@@ -165,6 +209,25 @@ def predecir_props(week: int, season: int = TEMPORADA, guardar: bool = True) -> 
         df.write_csv(f)
         print(f"{f.name}: {df.height} jugadores")
     return df
+
+
+def _cols_td_pase(df: pl.DataFrame) -> list[str]:
+    """Columnas de TDs de pase (las corridas viejas solo traen el esperado)."""
+    return [c for c in ("pass_td_esp", "p_pase_td_1mas", "p_pase_td_2mas") if c in df.columns]
+
+
+def tabla_props(props: pl.DataFrame, equipo: str | None = None) -> pl.DataFrame:
+    """Vista de props para el notebook: jugadores con rol, TDs de pase y TDs anotados por separado.
+
+    p_anota_td      = P(el jugador ANOTA un TD por tierra o recibiendo). En un QB: solo por tierra.
+    pass_td_esp     = TDs de PASE que se espera que lance el QB; p_pase_td_1mas / 2mas = P(≥1) / P(≥2).
+    """
+    v = props if equipo is None else props.filter(pl.col("team") == equipo.upper())
+    return (v.filter((pl.col("targets_esp") >= 3) | (pl.col("acarreos_esp") >= 5) | (pl.col("position") == "QB"))
+             .select("team", "opp", "nombre", "position", "targets_esp", "acarreos_esp",
+                     "pass_yds_media", *_cols_td_pase(v), "rec_yds_media", "rec_yds_p10", "rec_yds_p90",
+                     "rec_media", "rush_yds_media", pl.col("p_anytime_td").alias("p_anota_td"),
+                     "practice_status"))
 
 
 def _ultimos_props(week: int, season: int, antes_de_kickoff: bool) -> pl.DataFrame | None:
@@ -230,6 +293,11 @@ def ver_partido(eq1: str, eq2: str | None = None, week: int | None = None,
     else:
         print(f"(sin predicción de partido guardada para la semana {wk}: corre predecir_partidos({wk}))")
 
+    fp = _pred_dir(season) / f"semana_{wk:02d}_puntos.csv"
+    if fp.exists():
+        tp = tabla_puntos(pl.read_csv(fp).filter(pl.col("game_id") == gid))
+        out["puntos_total"], out["puntos_equipos"] = tp["totales"], tp["equipos"]
+
     played = g["result"] is not None
     props = _ultimos_props(wk, season, antes_de_kickoff=played)
     if props is not None:
@@ -238,8 +306,9 @@ def ver_partido(eq1: str, eq2: str | None = None, week: int | None = None,
                         .sort("team", "_vol", descending=[False, True])
                         .group_by("team", maintain_order=True).head(top)
                         .select("team", "nombre", "position", "targets_esp", "acarreos_esp",
-                                "pass_yds_media", "rec_yds_media", "rec_yds_p10", "rec_yds_p90", "rec_media",
-                                "rush_yds_media", "p_anytime_td", "report_status", "practice_status"))
+                                "pass_yds_media", *_cols_td_pase(props), "rec_yds_media", "rec_yds_p10",
+                                "rec_yds_p90", "rec_media", "rush_yds_media",
+                                pl.col("p_anytime_td").alias("p_anota_td"), "report_status", "practice_status"))
     else:
         print(f"(sin props guardados para la semana {wk}: corre predecir_props({wk}))")
 
@@ -252,16 +321,17 @@ def ver_partido(eq1: str, eq2: str | None = None, week: int | None = None,
                .filter((pl.col("game_id") == gid) & pl.col("position").is_in(["QB", "RB", "WR", "TE", "FB"]))
                .filter((pl.col("attempts") + pl.col("targets") + pl.col("carries")) > 0)
                .select("team", pl.col("player_display_name").alias("nombre"), "position",
-                       "completions", "attempts", "passing_yards", "passing_tds", "targets", "receptions",
-                       "receiving_yards", "carries", "rushing_yards",
-                       (pl.col("rushing_tds") + pl.col("receiving_tds")).alias("tds"), "player_id")
+                       "completions", "attempts", "passing_yards", pl.col("passing_tds").alias("td_pase"),
+                       "targets", "receptions", "receiving_yards", pl.col("receiving_tds").alias("td_recepcion"),
+                       "carries", "rushing_yards", pl.col("rushing_tds").alias("td_carrera"), "player_id")
                .sort(pl.col("team"), pl.col("passing_yards") + pl.col("receiving_yards") + pl.col("rushing_yards"),
                      descending=[False, True]))
         if props is not None:
             box = box.join(props.select("player_id", pl.col("rec_yds_media").alias("rec_yds_pred"),
                                         pl.col("rush_yds_media").alias("rush_yds_pred"),
                                         pl.col("pass_yds_media").alias("pass_yds_pred"),
-                                        pl.col("p_anytime_td").alias("p_td_pred")),
+                                        pl.col("p_anytime_td").alias("p_anota_td_pred"),
+                                        pl.col("pass_td_esp").alias("td_pase_esp_pred")),
                            on="player_id", how="left")
         out["box_score"] = box.drop("player_id")
     return out
@@ -284,7 +354,8 @@ def ver_jugador(nombre: str, season: int = TEMPORADA, ultimos: int = 6) -> dict[
     hist = (ps.filter(pl.col("player_id") == pid).sort("season", "week").tail(ultimos)
             .select("season", "week", "team", "opponent_team", "attempts", "passing_yards", "targets", "receptions",
                     "receiving_yards", "carries", "rushing_yards",
-                    (pl.col("rushing_tds") + pl.col("receiving_tds") + pl.col("passing_tds")).alias("tds")))
+                    pl.col("passing_tds").alias("td_pase"), pl.col("rushing_tds").alias("td_carrera"),
+                    pl.col("receiving_tds").alias("td_recepcion")))
     print(name)
     out = {"ultimos_partidos": hist}
     wk = semana_actual(season)
@@ -292,7 +363,8 @@ def ver_jugador(nombre: str, season: int = TEMPORADA, ultimos: int = 6) -> dict[
     if props is not None:
         out["proximo_prop"] = props.filter(pl.col("player_id") == pid).select(
             "game_id", "team", "opp", "targets_esp", "acarreos_esp", "pass_yds_media", "rec_yds_media",
-            "rec_yds_p10", "rec_yds_p90", "rec_media", "rush_yds_media", "p_anytime_td", "practice_status")
+            "rec_yds_p10", "rec_yds_p90", "rec_media", "rush_yds_media",
+            pl.col("p_anytime_td").alias("p_anota_td"), *_cols_td_pase(props), "practice_status")
     return out
 
 
@@ -329,6 +401,34 @@ def evaluar_en_vivo(season: int = TEMPORADA) -> dict[str, pl.DataFrame]:
             })
     if rows:
         out["partidos"] = pl.DataFrame(rows)
+
+    files = sorted(glob.glob(str(_pred_dir(season) / "semana_*_puntos.csv")))
+    if files:
+        pts = pl.concat([pl.read_csv(f) for f in files], how="diagonal_relaxed").filter(pl.col("antes_del_kickoff"))
+        tg = scoring.team_games()
+        d = (pts.join(s.select("game_id", "week", "home_score", "away_score"), on="game_id")
+             .filter(pl.col("home_score").is_not_null())
+             .join(tg.select("game_id", pl.col("team").alias("home_team"), pl.col("td").alias("td_real_local"),
+                             pl.col("fg").alias("fg_real_local")), on=["game_id", "home_team"], how="left")
+             .join(tg.select("game_id", pl.col("team").alias("away_team"), pl.col("td").alias("td_real_visita"),
+                             pl.col("fg").alias("fg_real_visita")), on=["game_id", "away_team"], how="left")
+             .with_columns((pl.col("home_score") + pl.col("away_score")).alias("total_real")))
+        if d.height:
+            trows = []
+            for wk in [None] + sorted(d["week"].unique().to_list()):
+                x = d if wk is None else d.filter(pl.col("week") == wk)
+                ou = x.filter(pl.col("total_real") != pl.col("total_mercado"))
+                td_err = pl.concat([(x["td_esp_local"] - x["td_real_local"]).abs(),
+                                    (x["td_esp_visita"] - x["td_real_visita"]).abs()]).mean()
+                trows.append({
+                    "semana": "total" if wk is None else str(wk), "partidos": x.height,
+                    "error_total_propio": round(float((x["total_propio"] - x["total_real"]).abs().mean()), 2),
+                    "error_total_mercado": round(float((x["total_mercado"] - x["total_real"]).abs().mean()), 2),
+                    "over_under_acierto_%": round(100 * float(((ou["total_propio"] > ou["total_mercado"]) ==
+                                                               (ou["total_real"] > ou["total_mercado"])).mean()), 1),
+                    "error_TDs_por_equipo": None if td_err is None else round(float(td_err), 3),
+                })
+            out["puntos"] = pl.DataFrame(trows)
 
     ps = pl.read_parquet(RAW / "player_stats.parquet").filter(pl.col("season") == season)
     prop_rows = []
