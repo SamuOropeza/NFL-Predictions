@@ -161,12 +161,17 @@ def proxima_semana(season: int = TEMPORADA, top_props: int = 3) -> dict:
         qbs = props.filter(pl.col("position") == "QB").select(
             "team", "opp", "nombre", "pass_yds_media", *panel._cols_td_pase(props),
             "rush_yds_media", pl.col("p_anytime_td").alias("p_anota_td"))
-        rec = (props.filter(pl.col("position") != "QB").sort("rec_yds_media", descending=True)
+        rec = (props.filter(pl.col("position").is_in(["WR", "TE"])).sort("rec_yds_media", descending=True)
                .group_by("team", maintain_order=True).head(top_props)
                .select("team", "opp", "nombre", "position", "rec_yds_media", "rec_yds_p10", "rec_yds_p90",
                        "rec_media", "rush_yds_media", pl.col("p_anytime_td").alias("p_anota_td"))
                .sort("team"))
-        out["props_qb"], out["props_receptores"] = qbs.sort("team"), rec
+        rbs = (props.filter(pl.col("position") == "RB").sort("acarreos_esp", descending=True)
+               .group_by("team", maintain_order=True).head(2)
+               .select("team", "opp", "nombre", "acarreos_esp", "rush_yds_media", "rush_yds_p10", "rush_yds_p90",
+                       "rec_yds_media", "rec_media", pl.col("p_anytime_td").alias("p_anota_td"))
+               .sort("team"))
+        out["props_qb"], out["props_receptores"], out["props_corredores"] = qbs.sort("team"), rec, rbs
     return out
 
 

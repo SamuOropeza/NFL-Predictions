@@ -57,6 +57,7 @@ def payload() -> dict:
             "equipos": _rows(prox["puntos"]["equipos"]) if "puntos" in prox else None,
             "props_qb": _rows(prox.get("props_qb")),
             "props_receptores": _rows(prox.get("props_receptores")),
+            "props_corredores": _rows(prox.get("props_corredores")),
         },
         "bitacora": progreso.bitacora().to_dicts(),
     })
@@ -205,7 +206,8 @@ h3 { font-size: 13px; margin: 14px 0 6px; font-weight: 600; }
   <section id="proxima">
     <h2 id="prox-title">Próxima semana</h2>
     <p class="sub"><b>lado_vs_spread</b> no es el ganador: es el lado que el modelo ve mejor que la línea (p. ej. <i>WAS +3.0</i> = WAS pierde por menos de 3 o gana).
-      <b>p_over</b> cerca de 50% = sin ventaja contra la línea de totales.</p>
+      <b>p_over</b> cerca de 50% = sin ventaja contra la línea de totales.
+      <b>⚠ alerta QB</b> = el QB titular aparece en el reporte de lesiones: el modelo no lo sabe, el mercado sí.</p>
     <div class="tbl" id="tb-resumen"></div>
     <h3 style="margin-top:18px">Ver un partido <select id="sel-partido" style="margin-left:8px;font:inherit;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)"></select></h3>
     <div id="detalle"></div>
@@ -432,19 +434,21 @@ function proxima() {
   const tot = Object.fromEntries(T.map(t => [t.partido, t]));
   objTable($("tb-resumen"), G.map(g => ({ ...g, ...(tot[g.partido] || {}) })),
     ["partido", "gana_modelo", "prob_modelo_%", "prob_mercado_%", "spread_modelo", "spread_mercado", "lado_vs_spread",
-     "total_mercado", "total_propio", "p_over_%"],
+     "total_mercado", "total_propio", "p_over_%", "alerta_qb"],
     ["partido", "gana (modelo)", "prob. modelo %", "prob. mercado %", "spread modelo", "spread mercado", "lado vs spread",
-     "total mercado", "total propio", "p_over %"]);
+     "total mercado", "total propio", "p_over %", "⚠ alerta QB"]);
   const sel = $("sel-partido");
   sel.innerHTML = G.map((g, i) => `<option value="${i}">${esc(g.partido)}</option>`).join("");
   const show = () => {
     const g = G[+sel.value], [away, home] = g.partido.split(" @ ");
     const d = $("detalle");
     d.innerHTML = `<p class="note">QBs: ${esc(g["QBs (visita vs local)"])}</p>
+      ${g.alerta_qb ? `<p class="note"><b>⚠ Alerta QB:</b> ${esc(g.alerta_qb)}. El modelo usa al titular de siempre; el mercado ya considera que podría no jugar.</p>` : ""}
       <h3>Desglose del spread (puntos, + favorece a ${esc(home)})</h3><div></div>
       <h3>Puntos por equipo</h3><div></div>
       <h3>QBs</h3><div></div>
-      <h3>Receptores principales</h3><div></div>`;
+      <h3>Receptores principales</h3><div></div>
+      <h3>Corredores principales</h3><div></div>`;
     const divs = d.querySelectorAll(":scope > div");
     objTable(divs[0], [g], ["equipos", "localia", "descanso", "cambio_qb_local", "cambio_qb_visita", "spread_modelo", "spread_mercado"],
       ["equipos", "localía", "descanso", "cambio QB local", "cambio QB visita", "= spread modelo", "spread mercado"]);
@@ -458,6 +462,10 @@ function proxima() {
     objTable(divs[3], R.filter(r => r.team === away || r.team === home),
       ["team", "nombre", "position", "rec_yds_media", "rec_yds_p10", "rec_yds_p90", "rec_media", "rush_yds_media", "p_anota_td"],
       ["equipo", "nombre", "pos", "yds recepción", "p10", "p90", "recepciones", "yds tierra", "P(anota)"]);
+    const RB = rowsOf(P.props_corredores);
+    objTable(divs[4], RB.filter(r => r.team === away || r.team === home),
+      ["team", "nombre", "acarreos_esp", "rush_yds_media", "rush_yds_p10", "rush_yds_p90", "rec_yds_media", "rec_media", "p_anota_td"],
+      ["equipo", "nombre", "acarreos", "yds tierra", "p10", "p90", "yds recepción", "recepciones", "P(anota)"]);
   };
   sel.onchange = show; show();
 }

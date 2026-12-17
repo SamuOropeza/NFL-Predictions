@@ -115,6 +115,34 @@ def _linea(team: str, pts: float) -> str:
     return f"{team} {pts:+.1f}"
 
 
+def alertas_qb(season: int, week: int) -> dict[str, str]:
+    """Por partido: aviso si un QB titular aparece en el reporte de lesiones de la semana
+    (no practicó, práctica limitada o con estatus). El modelo NO lo sabe: usa al titular de nflverse."""
+    s = pl.read_parquet(RAW / "schedules.parquet").filter((pl.col("season") == season) & (pl.col("week") == week))
+    f = RAW / "injuries.parquet"
+    if not f.exists():
+        return {}
+    inj = (pl.read_parquet(f).filter((pl.col("season") == season) & (pl.col("week") == week))
+           .sort("date_modified").group_by("gsis_id").last())
+    out: dict[str, str] = {}
+    for gid, hq, aq, hn, an, ht, at in s.select("game_id", "home_qb_id", "away_qb_id", "home_qb_name", "away_qb_name",
+                                              "home_team", "away_team").iter_rows():
+        msgs = []
+        for qid, name, team in ((aq, an, at), (hq, hn, ht)):
+            x = inj.filter(pl.col("gsis_id") == qid)
+            if x.height:
+                r = x.row(0, named=True)
+                estado = r.get("report_status") or ""
+                prac = (r.get("practice_status") or "").replace("Did Not Participate In Practice", "no practicó") \
+                    .replace("Limited Participation in Practice", "práctica limitada") \
+                    .replace("Full Participation in Practice", "práctica completa")
+                if estado or "no practicó" in prac or "limitada" in prac:
+                    msgs.append(f"{team}: {name} ({', '.join(t for t in (estado, prac) if t)})")
+        if msgs:
+            out[gid] = "; ".join(msgs)
+    return out
+
+
 def tabla_partidos(m: pl.DataFrame, season: int, week: int) -> pl.DataFrame:
     """Tabla legible. Todas las columnas de puntos: + favorece al LOCAL.
 
@@ -125,6 +153,8 @@ def tabla_partidos(m: pl.DataFrame, season: int, week: int) -> pl.DataFrame:
                    (≈ 0 si juega el titular de siempre). No es "Goff vs Ward".
     lado_vs_spread: el lado que el modelo ve mejor que la línea del mercado. No es el ganador:
                    'WAS +3.0' = el modelo cree que WAS pierde por menos de 3 (o gana).
+    alerta_qb:     el QB titular aparece en el reporte de lesiones. El modelo no lo sabe y el
+                   mercado sí: desconfía de la predicción hasta el reporte final del viernes.
     """
     if not set(COMPONENTES) <= set(m.columns):   # archivos guardados antes del desglose
         comp, _ = predict.predict_week(season, week, "elo_qb")
@@ -133,6 +163,7 @@ def tabla_partidos(m: pl.DataFrame, season: int, week: int) -> pl.DataFrame:
         if changed:
             print(f"Aviso: en {changed} partidos el desglose recalculado no coincide con lo guardado "
                   "(cambió el QB titular o los datos desde entonces).")
+    alert = alertas_qb(season, week)
     rows = []
     for r in m.sort("kickoff_et").iter_rows(named=True):
         h, a, ph = r["home_team"], r["away_team"], r["elo_prob_home"]
@@ -150,6 +181,7 @@ def tabla_partidos(m: pl.DataFrame, season: int, week: int) -> pl.DataFrame:
             "equipos": r["equipos_pts"], "localia": r["localia_pts"], "descanso": r["descanso_pts"],
             "cambio_qb_local": r["qb_cambio_local_pts"], "cambio_qb_visita": r["qb_cambio_visita_pts"],
             "lado_vs_spread": lado,
+            "alerta_qb": alert.get(r["game_id"]),
         })
     return pl.DataFrame(rows).with_columns(
         pl.col("equipos", "localia", "descanso", "cambio_qb_local", "cambio_qb_visita").round(1))

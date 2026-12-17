@@ -20,6 +20,8 @@ from pathlib import Path
 
 import polars as pl
 
+from nflpred.teams import normalize
+
 RAW = Path(__file__).resolve().parents[3] / "data" / "raw"
 POSITIONS = ("WR", "TE", "RB")
 
@@ -103,7 +105,7 @@ def adjustments(sched: pl.DataFrame, pg: pl.DataFrame, p: SkillParams,
     state = SkillState(p)
     usual: dict[str, float] = {}
     rows = []
-    g = sched.sort(["season", "gameday", "gametime", "game_id"])
+    g = normalize(sched).sort(["season", "gameday", "gametime", "game_id"])
     for gid, home, away in g.select("game_id", "home_team", "away_team").iter_rows():
         plays = by_game.get(gid)
         today = {}

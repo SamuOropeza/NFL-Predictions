@@ -25,6 +25,8 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from nflpred.teams import normalize
+
 RAW = Path(__file__).resolve().parents[3] / "data" / "raw"
 SKILL = ("QB", "RB", "WR", "TE")
 
@@ -45,7 +47,8 @@ NAIVE_COLS = {"rec_yds": "receiving_yards", "rec": "receptions", "rush_yds": "ru
 
 @dataclass
 class PropsParams:
-    share_decay: float = 0.85   # participación: lo reciente pesa mucho (roles cambian)
+    share_decay: float = 0.85   # participación en targets: lo reciente pesa mucho (roles cambian)
+    car_share_decay: float = 0.65  # acarreos: los roles de RB cambian más rápido (H16, calibrado 2011-2024)
     eff_decay: float = 0.97     # eficiencia: más memoria (es más ruidosa)
     team_decay: float = 0.90    # ritmo del equipo y lo permitido por defensas
     m_tgt: float = 60.0         # targets que pesa el prior de eficiencia
@@ -69,7 +72,7 @@ def load_data() -> tuple[pl.DataFrame, pl.DataFrame]:
                   "attempts", "passing_yards", "passing_tds", "targets", "receptions", "receiving_yards",
                   "receiving_tds", "carries", "rushing_yards", "rushing_tds")
           .fill_null(0))
-    sched = pl.read_parquet(RAW / "schedules.parquet").filter(pl.col("season") >= 2010)
+    sched = normalize(pl.read_parquet(RAW / "schedules.parquet").filter(pl.col("season") >= 2010))
     return ps, sched
 
 
@@ -224,7 +227,7 @@ def build_features(ps: pl.DataFrame, sched: pl.DataFrame, p: PropsParams = Props
                 pid = x["player_id"]
                 last_team[pid] = team
                 sh_tgt[pid].add(x["targets"] / tgt if tgt else 0.0, 1, p.share_decay)
-                sh_car[pid].add(x["carries"] / car if car else 0.0, 1, p.share_decay)
+                sh_car[pid].add(x["carries"] / car if car else 0.0, 1, p.car_share_decay)
                 if x["targets"]:
                     e_ypt[pid].add(x["receiving_yards"], x["targets"], p.eff_decay)
                     e_cr[pid].add(x["receptions"], x["targets"], p.eff_decay)

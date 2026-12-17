@@ -26,8 +26,11 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from nflpred.teams import normalize
+
 RAW = Path(__file__).resolve().parents[3] / "data" / "raw"
 PTS_PER_TD = 6.96
+PTS_EXTRA = 0.05      # puntos por equipo-partido fuera de TD+PAT/2pt y FG (safeties); medido 2011-2024
 LEAGUE = dict(td=2.5, fg=1.6, pts=22.8, share_pass=0.60, share_rush=0.34)
 DECAY = 0.90          # ofensiva/defensa: lo reciente pesa más
 LEAGUE_DECAY = 0.995  # ambiente de la liga: cambia lento (por partido de liga)
@@ -51,7 +54,8 @@ def team_games() -> pl.DataFrame:
                (pl.col("rush_touchdown") == 1).sum().alias("td_carrera")))
     fg = (p.filter(pl.col("field_goal_result") == "made")
           .group_by("game_id", pl.col("posteam").alias("team")).agg(pl.len().alias("fg")))
-    s = pl.read_parquet(RAW / "schedules.parquet").filter(pl.col("result").is_not_null() & (pl.col("season") >= 2010))
+    s = normalize(pl.read_parquet(RAW / "schedules.parquet")
+                  .filter(pl.col("result").is_not_null() & (pl.col("season") >= 2010)))
     t = pl.concat([
         s.select("game_id", pl.col("home_team").alias("team"), pl.col("home_score").alias("pts")),
         s.select("game_id", pl.col("away_team").alias("team"), pl.col("away_score").alias("pts")),
@@ -91,7 +95,7 @@ def build_features(sched: pl.DataFrame, tg: pl.DataFrame) -> pl.DataFrame:
     mix_p, mix_r, mix_n = defaultdict(EW), defaultdict(EW), defaultdict(EW)
     lg_td, lg_fg = EW(), EW()
     rows = []
-    g = sched.sort(["season", "gameday", "gametime", "game_id"])
+    g = normalize(sched).sort(["season", "gameday", "gametime", "game_id"])
     for r in g.iter_rows(named=True):
         gid = r["game_id"]
         sp = r.get("elo_spread_home")
@@ -163,8 +167,14 @@ def apply(df: pl.DataFrame, coef: dict) -> pl.DataFrame:
         X = _X(df, feats)
         for y in TARGETS:
             res[f"{y}_{ver}"] = np.clip(X @ coef[ver][y], 0.3 if y != "pts" else 3.0, None)
+    td = np.where(has_mkt, res["td_mkt"], res["td_ind"])
+    fg = np.where(has_mkt, res["fg_mkt"], res["fg_ind"])
+    pts = np.where(has_mkt, res["pts_mkt"], res["pts_ind"])
+    # Coherencia: TDs y FGs se escalan para que 6.96·TDs + 3·FGs + extras = puntos (exacto).
+    # Los puntos de la regresión son los más precisos; escalar no cambia la precisión de TDs/FGs.
+    k = np.clip((pts - PTS_EXTRA) / (PTS_PER_TD * td + 3 * fg), 0.5, 1.5)
     cols = [pl.Series(f"{y}_ind", res[f"{y}_ind"]) for y in TARGETS]
-    cols += [pl.Series(f"{y}_esp", np.where(has_mkt, res[f"{y}_mkt"], res[f"{y}_ind"])) for y in TARGETS]
+    cols += [pl.Series("td_esp", td * k), pl.Series("fg_esp", fg * k), pl.Series("pts_esp", pts)]
     return df.with_columns(cols).with_columns(
         (pl.col("td_esp") * pl.col("share_pass")).alias("td_pase_esp"),
         (pl.col("td_esp") * pl.col("share_rush")).alias("td_carrera_esp"),

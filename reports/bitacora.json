@@ -1,20 +1,26 @@
 [
   {
-    "id": "H01", "fecha": "2026-12-09", "area": "Partidos",
+    "id": "H01",
+    "fecha": "2026-12-09",
+    "area": "Partidos",
     "hipotesis": "Un Elo con localía, descanso y margen de victoria sirve como base honesta.",
     "prueba": "Backtest walk-forward 2010-2024, validación 2025, prueba 2026 sem 1-13.",
     "resultado": "Log loss 0.633 en 2025 contra 0.607 del mercado. Bien calibrado. Contra el spread ~50%.",
     "estado": "aceptada"
   },
   {
-    "id": "H02", "fecha": "2026-12-09", "area": "Partidos",
+    "id": "H02",
+    "fecha": "2026-12-09",
+    "area": "Partidos",
     "hipotesis": "Ajustar por el QB de hoy contra el QB habitual del equipo mejora al Elo.",
     "prueba": "Valor de QB por EPA/dropback, encogido hacia reemplazo; comparación pareada contra el Elo base.",
     "resultado": "Log loss 2025: 0.619 contra 0.633 (z = 2.0); 2026: 0.600 contra 0.611. La brecha contra el mercado baja a la mitad.",
     "estado": "aceptada"
   },
   {
-    "id": "H03", "fecha": "2026-12-09", "area": "Partidos",
+    "id": "H03",
+    "fecha": "2026-12-09",
+    "area": "Partidos",
     "hipotesis": "El valor de WR/TE/RB disponibles también mejora la predicción de partidos.",
     "prueba": "Volumen × (eficiencia − reemplazo); comparación pareada contra Elo+QB.",
     "resultado": "Mejora mínima, no significativa (z = 0.2 en 2025). Ajuste típico de ±0.7 pts.",
@@ -22,35 +28,45 @@
     "nota": "Se queda como motor de props."
   },
   {
-    "id": "H04", "fecha": "2026-12-09", "area": "Volumen",
+    "id": "H04",
+    "fecha": "2026-12-09",
+    "area": "Volumen",
     "hipotesis": "Con un QB suplente el equipo corre más.",
     "prueba": "Comparación pareada dentro del mismo equipo y temporada, 2010-2025.",
     "resultado": "Pasa 2.6 pts porcentuales menos de lo esperado para la situación, pero el % de carreras total no cambia: el marcador lo obliga a pasar.",
     "estado": "confirmada"
   },
   {
-    "id": "H05", "fecha": "2026-12-09", "area": "Volumen",
+    "id": "H05",
+    "fecha": "2026-12-09",
+    "area": "Volumen",
     "hipotesis": "Sin su RB principal, los equipos terrestres pasan más.",
     "prueba": "Comparación pareada por estilo de equipo, 2010-2025.",
     "resultado": "Equipos terrestres: −4.7 pts porcentuales de carrera (z ≈ 4). El resto no cambia. Los suplentes absorben casi todos los acarreos.",
     "estado": "confirmada"
   },
   {
-    "id": "H06", "fecha": "2026-12-09", "area": "Props",
+    "id": "H06",
+    "fecha": "2026-12-09",
+    "area": "Props",
     "hipotesis": "Un modelo en 3 niveles (volumen, reparto, eficiencia) predice props mejor que el promedio reciente del jugador.",
     "prueba": "Error absoluto medio por stat en 2011-2024, 2025 y 2026.",
     "resultado": "Gana en las 5 stats y en las 3 ventanas. Lo que más mejora: yardas de pase y por tierra.",
     "estado": "aceptada"
   },
   {
-    "id": "H07", "fecha": "2026-12-09", "area": "Props",
+    "id": "H07",
+    "fecha": "2026-12-09",
+    "area": "Props",
     "hipotesis": "Aplicar el factor defensivo completo mejora las yardas de recepción.",
     "prueba": "Curva de α (peso del factor defensivo) en 2011-2024.",
     "resultado": "Con la referencia de liga corregida (7.33 yardas/target) la curva es plana; α = 0.5 en pase y 0.75 en carrera.",
     "estado": "ajustada"
   },
   {
-    "id": "H08", "fecha": "2026-12-10", "area": "Partidos",
+    "id": "H08",
+    "fecha": "2026-12-10",
+    "area": "Partidos",
     "hipotesis": "A: reiniciar el 'QB habitual' cada temporada corrige casos como KC @ CIN.",
     "prueba": "Grid de reinicio por temporada; comparación pareada y semanas 1-2.",
     "resultado": "Empate en entrenamiento y peor en 2025-26 (semanas 1-2: z = −1.9). El Elo también arrastra la temporada anterior.",
@@ -58,14 +74,18 @@
     "nota": "En la semana 14, CIN le ganó 30-20 a KC: el ajuste apuntaba bien."
   },
   {
-    "id": "H09", "fecha": "2026-12-10", "area": "Partidos",
+    "id": "H09",
+    "fecha": "2026-12-10",
+    "area": "Partidos",
     "hipotesis": "B: el prior de un QB novato debería depender de su posición de draft.",
     "prueba": "EPA de los primeros 300 dropbacks por pick; comparación pareada en partidos de novatos.",
     "resultado": "Los de primera ronda rinden cerca del promedio, pero usarlo empeora la predicción de resultados (z = −1.3 en primeros inicios).",
     "estado": "rechazada"
   },
   {
-    "id": "H10", "fecha": "2026-12-10", "area": "Puntos",
+    "id": "H10",
+    "fecha": "2026-12-10",
+    "area": "Puntos",
     "hipotesis": "Un modelo propio predice el total de puntos mejor que el mercado.",
     "prueba": "Error del total y over/under, 2011-2026.",
     "resultado": "El mercado gana (10.4 contra 10.7-11.1 de error). P(over) calibrada ≈ 50%. Semana 14: over/under 6 de 15.",
@@ -73,38 +93,87 @@
     "nota": "El mercado ha puesto totales 1.1-1.5 pts bajos en 2024-26; el ruido por partido (σ ≈ 14) es mucho mayor."
   },
   {
-    "id": "H11", "fecha": "2026-12-10", "area": "Puntos",
+    "id": "H11",
+    "fecha": "2026-12-10",
+    "area": "Puntos",
     "hipotesis": "Repartir los puntos del mercado con nuestros datos predice mejor los TDs por equipo.",
     "prueba": "Error de TDs por equipo: con mercado, propio y promedio reciente.",
     "resultado": "La versión con mercado es la mejor en las 3 ventanas (1.084 contra 1.106 y 1.143 en 2025).",
     "estado": "aceptada"
   },
   {
-    "id": "H12", "fecha": "2026-12-10", "area": "Puntos",
+    "id": "H12",
+    "fecha": "2026-12-10",
+    "area": "Puntos",
     "hipotesis": "Los TDs de un equipo siguen una Poisson.",
     "prueba": "Log-verosimilitud y calibración de P(≥k TDs).",
     "resultado": "Varían menos que una Poisson. Binomial(7, λ/7) calibra muy bien (≥3 TDs: 0.49 predicho, 0.48 real).",
     "estado": "ajustada"
   },
   {
-    "id": "H13", "fecha": "2026-12-10", "area": "Puntos",
+    "id": "H13",
+    "fecha": "2026-12-10",
+    "area": "Puntos",
     "hipotesis": "Los field goals se pueden predecir mejor que con el promedio.",
     "prueba": "Error de FGs por equipo.",
     "resultado": "Ninguna versión le gana al promedio (error ≈ 1.00).",
     "estado": "rechazada"
   },
   {
-    "id": "H14", "fecha": "2026-12-17", "area": "Partidos",
+    "id": "H14",
+    "fecha": "2026-12-17",
+    "area": "Partidos",
     "hipotesis": "C: un rating de equipo por eficiencia (ofensiva/defensiva, Kalman) separa mejor al QB del resto del equipo.",
+    "prueba": "Pendiente.",
+    "resultado": "",
+    "estado": "pendiente",
+    "nota": "Evidencia a favor (sem 15): NYJ @ ARI. Por eficiencia ARI es el 31 de la liga y en las últimas 4 semanas su ofensiva está en −0.15 EPA/jugada, pero con 4-9 contra 4-9 el Elo los ve parejos. El mercado da NYJ −4.5; el modelo, ARI −0.2."
+  },
+  {
+    "id": "H15",
+    "fecha": "2026-12-17",
+    "area": "Props",
+    "hipotesis": "Existe química QB–WR: el efecto de una pareja se repite entre temporadas.",
     "prueba": "Pendiente.",
     "resultado": "",
     "estado": "pendiente"
   },
   {
-    "id": "H15", "fecha": "2026-12-17", "area": "Props",
-    "hipotesis": "Existe química QB–WR: el efecto de una pareja se repite entre temporadas.",
-    "prueba": "Pendiente.",
-    "resultado": "",
+    "id": "H16",
+    "fecha": "2026-12-17",
+    "area": "Patrones (Samuel)",
+    "hipotesis": "Lo que pasó la semana pasada (sorpresas, errores del modelo) sirve para predecir esta semana.",
+    "prueba": "Correlación semana a semana de los errores, 2011-2025: equipos (spread, puntos, total), semanas de sorpresas y jugadores (props).",
+    "resultado": "Equipos: no se repite (|r| < 0.01; tras fallar el spread por 14+ cubren 50.4%). Semanas: tampoco (r = −0.01). Jugadores: SÍ en volumen de RB (acarreos r = +0.16, z = 17; tras superar su proyección por mucho, la vuelve a superar 60% de las veces).",
+    "estado": "confirmada",
+    "nota": "Ajuste: la participación en acarreos ahora pesa más lo reciente (λ 0.85 → 0.65, elegido con 2011-2024). Acarreos mejoran en 2025 y 2026; yardas por tierra 2026: 21.94 → 21.60; 2025: 21.92 → 22.03 (mixto). El patrón baja a r = 0.07."
+  },
+  {
+    "id": "H17",
+    "fecha": "2026-12-17",
+    "area": "Datos",
+    "hipotesis": "Los datos de equipos reubicados (STL→LA, SD→LAC, OAK→LV) se unen bien entre fuentes.",
+    "prueba": "Revisión de puntos contra TDs y FGs por equipo-partido.",
+    "resultado": "No: el calendario usa abreviaturas históricas y play-by-play/player_stats las actuales. ~370 partidos 2010-2019 quedaban con 0 TDs en el modelo de puntos y con volumen 0 en props.",
+    "estado": "ajustada",
+    "nota": "Corregido con nflpred/teams.py. Puntos: error de TDs 2025 1.084 → 1.077. Props mejoran en las 5 stats. El Elo y el ajuste por QB ya lo manejaban bien."
+  },
+  {
+    "id": "H18",
+    "fecha": "2026-12-17",
+    "area": "Puntos (Samuel)",
+    "hipotesis": "Los puntos por equipo deben cuadrar con 6.96·TDs + 3·FGs.",
+    "prueba": "Diferencia entre puntos y TDs/FGs; comparar puntos de la regresión, desde TDs/FGs y reconciliados.",
+    "resultado": "La diferencia venía casi toda del error H17 (después: 0.05 pts en promedio). Se reconcilian TDs y FGs para que cuadren exacto sin perder precisión.",
+    "estado": "ajustada"
+  },
+  {
+    "id": "H19",
+    "fecha": "2026-12-17",
+    "area": "Partidos",
+    "hipotesis": "Cuando el QB titular está tocado, el mercado ya lo sabe y el modelo no.",
+    "prueba": "Caso JAX @ HOU (sem 15): el modelo da JAX −2.2, el mercado HOU −3.5; Trevor Lawrence no practicó el miércoles.",
+    "resultado": "Se agregó una alerta de QB (reporte de lesiones) en el panel y el dashboard. Pendiente medir con historia si conviene ajustar la probabilidad cuando hay alerta.",
     "estado": "pendiente"
   }
 ]
