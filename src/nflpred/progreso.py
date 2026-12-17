@@ -1,0 +1,176 @@
+"""Progreso de los modelos: lo usan notebooks/progreso_modelo.ipynb y el dashboard local.
+
+    resumen()                 indicadores de la prueba en vivo
+    en_vivo_por_semana()      cada semana: modelos contra el mercado
+    backtest_por_temporada()  2010-2026: Elo, Elo+QB y mercado (log loss, aciertos, ATS)
+    calibracion()             probabilidad predicha contra frecuencia real
+    proxima_semana()          partidos, puntos y props guardados de la semana a jugar
+    bitacora()                hipótesis probadas y su estado (reports/bitacora.json)
+"""
+from __future__ import annotations
+
+import glob
+import json
+from functools import lru_cache
+from pathlib import Path
+
+import numpy as np
+import polars as pl
+
+from nflpred import panel
+from nflpred.evaluate import backtest as bt
+from nflpred.evaluate import metrics
+
+ROOT = Path(__file__).resolve().parents[2]
+TEMPORADA = panel.TEMPORADA
+
+
+# ---------------------------------------------------------------------------
+# Prueba en vivo
+# ---------------------------------------------------------------------------
+def _vivo_partidos(season: int = TEMPORADA) -> pl.DataFrame:
+    """Predicciones de partidos guardadas antes del kickoff, unidas a su resultado."""
+    s = pl.read_parquet(panel.RAW / "schedules.parquet").filter(pl.col("season") == season)
+    rows = []
+    for model in ("elo_qb", "elo"):
+        files = sorted(glob.glob(str(panel._pred_dir(season) / f"semana_*_{model}.csv")))
+        if not files:
+            continue
+        p = pl.concat([pl.read_csv(f) for f in files], how="diagonal_relaxed").filter(pl.col("antes_del_kickoff"))
+        rows.append(p.with_columns(pl.lit(model).alias("modelo")).select(
+            "modelo", "game_id", "home_team", "away_team", "elo_prob_home", "elo_spread_home",
+            "mercado_prob_home", "mercado_spread_home", "pick_ats"))
+    if not rows:
+        return pl.DataFrame()
+    return (pl.concat(rows).join(s.select("game_id", "week", "result"), on="game_id")
+            .filter(pl.col("result").is_not_null()))
+
+
+def en_vivo_por_semana(season: int = TEMPORADA) -> pl.DataFrame:
+    """Una fila por semana y modelo (incluye 'mercado'): partidos, aciertos, log loss, ATS."""
+    d = _vivo_partidos(season)
+    if d.is_empty():
+        return pl.DataFrame()
+    out = []
+    for (model, wk), x in d.filter(pl.col("result") != 0).group_by("modelo", "week"):
+        y = (x["result"].to_numpy() > 0).astype(float)
+        ats = x.filter(pl.col("result") != pl.col("mercado_spread_home"))
+        out.append({"semana": wk, "modelo": model, "partidos": x.height,
+                    "aciertos": int(((x["elo_prob_home"].to_numpy() > 0.5) == (y == 1)).sum()),
+                    "log_loss": metrics.log_loss(x["elo_prob_home"].to_numpy(), y),
+                    "ats_aciertos": int(((ats["pick_ats"] == ats["home_team"]) ==
+                                         (ats["result"] > ats["mercado_spread_home"])).sum()),
+                    "ats_partidos": ats.height})
+        if model == "elo_qb":
+            out.append({"semana": wk, "modelo": "mercado", "partidos": x.height,
+                        "aciertos": int(((x["mercado_prob_home"].to_numpy() > 0.5) == (y == 1)).sum()),
+                        "log_loss": metrics.log_loss(x["mercado_prob_home"].to_numpy(), y),
+                        "ats_aciertos": None, "ats_partidos": None})
+    return pl.DataFrame(out).sort("semana", "modelo")
+
+
+def resumen(season: int = TEMPORADA) -> dict:
+    """Indicadores de la temporada en vivo (lo guardado antes de cada kickoff)."""
+    ev = panel.evaluar_en_vivo(season)
+    r: dict = {"semana_actual": panel.semana_actual(season)}
+    w = en_vivo_por_semana(season)
+    if not w.is_empty():
+        def tot(m):
+            x = w.filter(pl.col("modelo") == m)
+            n = int(x["partidos"].sum())
+            return {"partidos": n, "aciertos": int(x["aciertos"].sum()),
+                    "log_loss": float((x["log_loss"] * x["partidos"]).sum() / n),
+                    "ats_aciertos": int(x["ats_aciertos"].fill_null(0).sum()),
+                    "ats_partidos": int(x["ats_partidos"].fill_null(0).sum())}
+        r.update({"modelo": tot("elo_qb"), "elo_base": tot("elo"), "mercado": tot("mercado"),
+                  "semanas_evaluadas": sorted(w["semana"].unique().to_list())})
+    if "puntos" in ev:
+        t = ev["puntos"].filter(pl.col("semana") == "total").row(0, named=True)
+        r["puntos"] = t
+    if "props" in ev:
+        r["props"] = ev["props"].to_dicts()
+    return r
+
+
+# ---------------------------------------------------------------------------
+# Backtest histórico
+# ---------------------------------------------------------------------------
+@lru_cache(maxsize=1)
+def _backtest_juegos() -> pl.DataFrame:
+    s = bt.load_schedules()
+    p0 = bt.load_params()
+    p, qp = bt.load_qb_model()
+    a = bt.evaluate(s, p0).select("game_id", pl.col("elo_prob_home").alias("p_elo"),
+                                  pl.col("elo_spread_home").alias("s_elo"))
+    b = bt.evaluate(s, p, qp).select("game_id", "season", "week", "game_type", "result", "spread_line",
+                                     "mkt_prob_home", pl.col("elo_prob_home").alias("p_qb"),
+                                     pl.col("elo_spread_home").alias("s_qb"))
+    return b.join(a, on="game_id").filter((pl.col("season") >= 2010) & pl.col("result").is_not_null())
+
+
+def backtest_por_temporada() -> pl.DataFrame:
+    """Por temporada: log loss, % aciertos y % contra el spread de Elo, Elo+QB y mercado.
+    Parámetros elegidos con 2010-2024; 2025 = validación; 2026 = prueba + vivo."""
+    d = _backtest_juegos().filter(pl.col("result") != 0)
+    rows = []
+    for (season,), x in d.group_by("season"):
+        y = (x["result"].to_numpy() > 0).astype(float)
+        m = x.filter(pl.col("mkt_prob_home").is_not_null())
+        ym = (m["result"].to_numpy() > 0).astype(float)
+        a = x.filter(pl.col("spread_line").is_not_null() & (pl.col("result") != pl.col("spread_line")))
+        row = {"temporada": season, "partidos": x.height,
+               "ventana": "entrenamiento" if season <= 2024 else "validación" if season == 2025 else "prueba/vivo"}
+        for name, pc, sc in (("elo", "p_elo", "s_elo"), ("elo_qb", "p_qb", "s_qb")):
+            row[f"log_loss_{name}"] = metrics.log_loss(x[pc].to_numpy(), y)
+            row[f"aciertos_{name}"] = metrics.accuracy(x[pc].to_numpy(), y)
+            row[f"ats_{name}"] = float(((a[sc] > a["spread_line"]) == (a["result"] > a["spread_line"])).mean())
+        row["log_loss_mercado"] = metrics.log_loss(m["mkt_prob_home"].to_numpy(), ym)
+        row["aciertos_mercado"] = metrics.accuracy(m["mkt_prob_home"].to_numpy(), ym)
+        rows.append(row)
+    return pl.DataFrame(rows).sort("temporada")
+
+
+def calibracion(desde: int = 2010, hasta: int = 2025, bins: int = 10) -> pl.DataFrame:
+    """Por tramo de probabilidad predicha para el local: promedio predicho y frecuencia real."""
+    d = _backtest_juegos().filter(pl.col("season").is_between(desde, hasta) & (pl.col("result") != 0))
+    out = []
+    for name, col in (("elo_qb", "p_qb"), ("mercado", "mkt_prob_home")):
+        x = d.filter(pl.col(col).is_not_null()).with_columns(
+            (pl.col(col) * bins).floor().clip(0, bins - 1).alias("b"), (pl.col("result") > 0).cast(pl.Float64).alias("y"))
+        g = x.group_by("b").agg(pl.len().alias("n"), pl.col(col).mean().alias("predicha"),
+                                pl.col("y").mean().alias("real")).sort("b")
+        out.append(g.with_columns(pl.lit(name).alias("modelo")))
+    return pl.concat(out).select("modelo", "b", "n", "predicha", "real")
+
+
+# ---------------------------------------------------------------------------
+# Próxima semana y bitácora
+# ---------------------------------------------------------------------------
+def proxima_semana(season: int = TEMPORADA, top_props: int = 3) -> dict:
+    wk = panel.semana_actual(season)
+    out: dict = {"semana": wk}
+    d = panel._pred_dir(season)
+    f = d / f"semana_{wk:02d}_elo_qb.csv"
+    if f.exists():
+        out["partidos"] = panel.tabla_partidos(pl.read_csv(f), season, wk)
+    fp = d / f"semana_{wk:02d}_puntos.csv"
+    if fp.exists():
+        out["puntos"] = panel.tabla_puntos(pl.read_csv(fp))
+    props = panel._ultimos_props(wk, season, antes_de_kickoff=False)
+    if props is not None:
+        qbs = props.filter(pl.col("position") == "QB").select(
+            "team", "opp", "nombre", "pass_yds_media", *panel._cols_td_pase(props),
+            "rush_yds_media", pl.col("p_anytime_td").alias("p_anota_td"))
+        rec = (props.filter(pl.col("position") != "QB").sort("rec_yds_media", descending=True)
+               .group_by("team", maintain_order=True).head(top_props)
+               .select("team", "opp", "nombre", "position", "rec_yds_media", "rec_yds_p10", "rec_yds_p90",
+                       "rec_media", "rush_yds_media", pl.col("p_anytime_td").alias("p_anota_td"))
+               .sort("team"))
+        out["props_qb"], out["props_receptores"] = qbs.sort("team"), rec
+    return out
+
+
+def bitacora() -> pl.DataFrame:
+    data = json.loads((ROOT / "reports" / "bitacora.json").read_text(encoding="utf-8"))
+    return pl.DataFrame([{k: e.get(k, "") for k in
+                          ("id", "fecha", "area", "hipotesis", "prueba", "resultado", "estado", "nota")} for e in data])

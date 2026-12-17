@@ -17,6 +17,12 @@ Abre **`notebooks/panel_semanal.ipynb`** en VS Code (extensión Jupyter) o con `
 Para un partido ya jugado: `panel.ver_partido("SEA", week=13)` muestra el resultado, el box score y lo que predijimos.
 Todas las funciones del panel están en `src/nflpred/panel.py`.
 
+## Progreso del modelo y dashboard local
+
+- **`notebooks/progreso_modelo.ipynb`**: cómo vamos en vivo (contra el mercado), historia 2010–2026, calibración y bitácora de hipótesis.
+- **Dashboard local**: `python scripts/generar_dashboard.py --abrir` (o la última celda del notebook). Escribe `dashboard/index.html`, un solo archivo que funciona sin internet. No tiene liga pública y no se sube a GitHub (`.gitignore`).
+- **Bitácora de hipótesis**: `reports/bitacora.json`. Cada idea con su prueba, resultado y estado (aceptada, rechazada, ajustada, confirmada, pendiente).
+
 ## Automatización (GitHub Actions)
 
 `.github/workflows/predicciones.yml` corre `scripts/ciclo_semanal.py` en GitHub, sin tu compu:

@@ -1,6 +1,6 @@
 # Prueba en vivo 2026
 
-Actualizado automáticamente: 2026-12-16 01:23 (hora de CDMX). Solo cuentan predicciones guardadas **antes** de cada kickoff.
+Actualizado automáticamente: 2026-12-16 20:21 (hora de CDMX). Solo cuentan predicciones guardadas **antes** de cada kickoff.
 
 ## Partidos (Elo + QB = modelo principal; Elo = referencia)
 
@@ -28,4 +28,4 @@ Error medio en yardas (jugadores con rol) y % de veces que el resultado cayó de
 
 | semana | jugadores | rec_yds_error_medio | rec_yds_dentro_p10_p90_% | rush_yds_error_medio | rush_yds_dentro_p10_p90_% | pass_yds_error_medio | pass_yds_dentro_p10_p90_% | td_log_loss |
 |---|---|---|---|---|---|---|---|---|
-| 14 | 320 | 19.9 | 85.8 | 24.2 | 87.1 | 51.3 | 80.0 | 0.4235 |
+| 14 | 320 | 19.7 | 85.4 | 24.2 | 87.1 | 51.2 | 80.0 | 0.423 |
