@@ -28,6 +28,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data" / "raw"
 ET = ZoneInfo("America/New_York")
 TEMPORADA = 2026
+# Modelos de partidos que se guardan y evalúan en vivo
+MODELOS_VIVO = ("elo_qb", "elo", "kalman", "combinado")
 ACTUALIZABLES = ["schedules", "pbp", "player_stats", "injuries", "rosters_weekly", "depth_charts"]
 
 
@@ -153,6 +155,8 @@ def tabla_partidos(m: pl.DataFrame, season: int, week: int) -> pl.DataFrame:
                    (≈ 0 si juega el titular de siempre). No es "Goff vs Ward".
     lado_vs_spread: el lado que el modelo ve mejor que la línea del mercado. No es el ganador:
                    'WAS +3.0' = el modelo cree que WAS pierde por menos de 3 (o gana).
+    spread_kalman: segunda opinión por eficiencia (EPA por jugada, QB separado del resto del equipo).
+    discrepa_kalman: marca si Kalman y Elo+QB difieren 3+ pts (partidos tipo ARI: récord vs juego real).
     alerta_qb:     el QB titular aparece en el reporte de lesiones. El modelo no lo sabe y el
                    mercado sí: desconfía de la predicción hasta el reporte final del viernes.
     """
@@ -164,6 +168,10 @@ def tabla_partidos(m: pl.DataFrame, season: int, week: int) -> pl.DataFrame:
             print(f"Aviso: en {changed} partidos el desglose recalculado no coincide con lo guardado "
                   "(cambió el QB titular o los datos desde entonces).")
     alert = alertas_qb(season, week)
+    fk = _pred_dir(season) / f"semana_{week:02d}_kalman.csv"
+    kal = {}
+    if fk.exists():
+        kal = {g: v for g, v in pl.read_csv(fk).select("game_id", "kalman_spread_home").iter_rows()}
     rows = []
     for r in m.sort("kickoff_et").iter_rows(named=True):
         h, a, ph = r["home_team"], r["away_team"], r["elo_prob_home"]
@@ -181,10 +189,36 @@ def tabla_partidos(m: pl.DataFrame, season: int, week: int) -> pl.DataFrame:
             "equipos": r["equipos_pts"], "localia": r["localia_pts"], "descanso": r["descanso_pts"],
             "cambio_qb_local": r["qb_cambio_local_pts"], "cambio_qb_visita": r["qb_cambio_visita_pts"],
             "lado_vs_spread": lado,
+            "spread_kalman": fav(kal.get(r["game_id"])) if r["game_id"] in kal else None,
+            "discrepa_kalman": (None if r["game_id"] not in kal or abs(kal[r["game_id"]] - sm) < 3
+                                else f"⚑ {kal[r['game_id']] - sm:+.1f} pts"),
             "alerta_qb": alert.get(r["game_id"]),
         })
     return pl.DataFrame(rows).with_columns(
         pl.col("equipos", "localia", "descanso", "cambio_qb_local", "cambio_qb_visita").round(1))
+
+
+def predecir_kalman(week: int, season: int = TEMPORADA, guardar: bool = True) -> pl.DataFrame:
+    """Segunda opinión por eficiencia (Kalman) y combinación Elo+QB + Kalman. No se sobrescriben."""
+    from nflpred.team import kalman
+    out = None
+    files = {m: _pred_dir(season) / f"semana_{week:02d}_{m}.csv" for m in ("kalman", "combinado")}
+    if all(f.exists() for f in files.values()):
+        print("kalman/combinado: ya existían, se muestran sin cambios")
+        res = {m: pl.read_csv(f) for m, f in files.items()}
+    else:
+        res = kalman.predict_week(season, week)
+        if guardar:
+            for m, f in files.items():
+                if not f.exists():
+                    res[m].write_csv(f)
+                    print(f"{f.name}: guardado")
+    k, c = res["kalman"], res["combinado"]
+    return (k.select("away_team", "home_team", pl.col("eloqb_spread_home").alias("eloqb"),
+                     pl.col("kalman_spread_home").alias("kalman"), "mercado_spread_home",
+                     (pl.col("elo_prob_home") * 100).round(1).alias("kalman_%_local"))
+             .with_columns(c["elo_spread_home"].alias("combinado"), (c["elo_prob_home"] * 100).round(1).alias("combinado_%_local"))
+             .with_columns((pl.col("kalman") - pl.col("eloqb")).round(1).alias("discrepancia")))
 
 
 def predecir_puntos(week: int, season: int = TEMPORADA, guardar: bool = True) -> dict[str, pl.DataFrame]:
@@ -408,7 +442,7 @@ def evaluar_en_vivo(season: int = TEMPORADA) -> dict[str, pl.DataFrame]:
     s = metrics.market_prob_home(pl.read_parquet(RAW / "schedules.parquet").filter(pl.col("season") == season))
     out = {}
     rows = []
-    for model in predict.MODELS:
+    for model in MODELOS_VIVO:
         files = sorted(glob.glob(str(_pred_dir(season) / f"semana_*_{model}.csv")))
         if not files:
             continue

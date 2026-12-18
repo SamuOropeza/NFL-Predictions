@@ -76,7 +76,7 @@ def write_live_report() -> None:
              f"Actualizado automáticamente: {now} (hora de CDMX). Solo cuentan predicciones guardadas "
              "**antes** de cada kickoff.\n"]
     if "partidos" in ev:
-        parts += ["## Partidos (Elo + QB = modelo principal; Elo = referencia)\n",
+        parts += ["## Partidos (Elo + QB = principal; Elo = referencia; Kalman = segunda opinión por eficiencia; combinado = Elo+QB + Kalman)\n",
                   "Log loss: menor es mejor. ATS: % contra el spread (rentable desde 52.4%).\n",
                   _md(ev["partidos"]), ""]
     if "puntos" in ev:
@@ -114,6 +114,7 @@ if __name__ == "__main__":
         sys.exit(0)
     print(f"\nSemana a predecir: {week}")
     panel.predecir_partidos(week, SEASON)
+    panel.predecir_kalman(week, SEASON)
     panel.predecir_puntos(week, SEASON)
     panel.predecir_props(week, SEASON)
     write_live_report()

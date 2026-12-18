@@ -124,10 +124,10 @@
     "fecha": "2026-12-17",
     "area": "Partidos",
     "hipotesis": "C: un rating de equipo por eficiencia (ofensiva/defensiva, Kalman) separa mejor al QB del resto del equipo.",
-    "prueba": "Pendiente.",
-    "resultado": "",
-    "estado": "pendiente",
-    "nota": "Evidencia a favor (sem 15): NYJ @ ARI. Por eficiencia ARI es el 31 de la liga y en las últimas 4 semanas su ofensiva está en −0.15 EPA/jugada, pero con 4-9 contra 4-9 el Elo los ve parejos. El mercado da NYJ −4.5; el modelo, ARI −0.2."
+    "prueba": "Filtro de Kalman de 64 estados (ofensiva/defensiva de 32 equipos, EPA/jugada), QB separado del resto; calibrado 2011-2024; combinación con Elo+QB.",
+    "resultado": "Separar al QB sube la correlación con el margen de 0.376 a 0.399 (≈ Elo+QB 0.400). Combinado: mejora en 2011-24 (z = +1.8), pero no en 2025 (z = −0.6) ni 2026 (z = −0.9). Cuando discrepan 3-6 pts (2011-24, n = 494), el resultado cae del lado del Kalman 55.5%; en 2025-26 (n = 59), 52.5%.",
+    "estado": "en prueba",
+    "nota": "No reemplaza al modelo principal. Se guarda cada semana como segunda opinión (kalman) y combinación (combinado) y se evalúa en vivo. Variantes probadas sin mejora: sin tiempo basura, recorte de EPA ±1.5. Caso ARI: el Kalman lo pone 32° de 32."
   },
   {
     "id": "H15",

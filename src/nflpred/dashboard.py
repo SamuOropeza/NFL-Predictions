@@ -59,6 +59,7 @@ def payload() -> dict:
             "props_receptores": _rows(prox.get("props_receptores")),
             "props_corredores": _rows(prox.get("props_corredores")),
         },
+        "eficiencia": _rows(progreso.eficiencia()),
         "bitacora": progreso.bitacora().to_dicts(),
     })
 
@@ -81,7 +82,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   color-scheme: light;
   --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e3e3e0;
   --text-primary: #191919; --text-secondary: #666666; --grid: #ececea; --axis: #b9b9b5;
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; --series-5: #ee7fac;
   --good: #0aac23; --good-text: #006c10; --warning: #fbb315; --critical: #dc3c3d; --critical-text: #b42626;
   --neutral: #8a8a86;
 }
@@ -90,7 +91,7 @@ TEMPLATE = r"""<!DOCTYPE html>
     color-scheme: dark;
     --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
     --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #4a4a4a;
-    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b;
     --good-text: #4fd062; --critical-text: #f07a7a; --neutral: #8a8a86;
   }
 }
@@ -98,7 +99,7 @@ TEMPLATE = r"""<!DOCTYPE html>
   color-scheme: dark;
   --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
   --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #262626; --axis: #4a4a4a;
-  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b;
   --good-text: #4fd062; --critical-text: #f07a7a; --neutral: #8a8a86;
 }
 * { box-sizing: border-box; }
@@ -164,7 +165,7 @@ h3 { font-size: 13px; margin: 14px 0 6px; font-weight: 600; }
 </header>
 <nav>
   <a href="#vivo">En vivo</a><a href="#historia">Historia</a><a href="#calibracion">Calibración</a>
-  <a href="#proxima">Próxima semana</a><a href="#bitacora">Bitácora</a>
+  <a href="#proxima">Próxima semana</a><a href="#eficiencia">Eficiencia</a><a href="#bitacora">Bitácora</a>
 </nav>
 <main>
   <section id="vivo">
@@ -207,10 +208,17 @@ h3 { font-size: 13px; margin: 14px 0 6px; font-weight: 600; }
     <h2 id="prox-title">Próxima semana</h2>
     <p class="sub"><b>lado_vs_spread</b> no es el ganador: es el lado que el modelo ve mejor que la línea (p. ej. <i>WAS +3.0</i> = WAS pierde por menos de 3 o gana).
       <b>p_over</b> cerca de 50% = sin ventaja contra la línea de totales.
-      <b>⚠ alerta QB</b> = el QB titular aparece en el reporte de lesiones: el modelo no lo sabe, el mercado sí.</p>
+      <b>⚠ alerta QB</b> = el QB titular aparece en el reporte de lesiones: el modelo no lo sabe, el mercado sí.
+      <b>⚑ discrepancia</b> = Kalman (eficiencia) y Elo+QB (resultados) difieren 3+ pts: partidos donde récord y juego real cuentan historias distintas.</p>
     <div class="tbl" id="tb-resumen"></div>
     <h3 style="margin-top:18px">Ver un partido <select id="sel-partido" style="margin-left:8px;font:inherit;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)"></select></h3>
     <div id="detalle"></div>
+  </section>
+
+  <section id="eficiencia">
+    <h2>Ranking por eficiencia (Kalman)</h2>
+    <p class="sub">Fuerza de cada equipo en EPA por jugada, con el QB separado: <b>ofensiva</b> = el resto de la ofensiva (sin QB), <b>defensiva</b> (+ = mejor). Es la segunda opinión del modelo: no ve récords, ve cómo juegan.</p>
+    <div class="tbl" id="tb-ef"></div>
   </section>
 
   <section id="bitacora">
@@ -346,7 +354,9 @@ function calChart(box, groups) {
 // ---- secciones --------------------------------------------------------------
 const SER = { elo_qb: { name: "Elo + QB (principal)", color: "--series-1" },
               mercado: { name: "Mercado", color: "--series-2" },
-              elo: { name: "Elo base", color: "--series-3" } };
+              elo: { name: "Elo base", color: "--series-3" },
+              kalman: { name: "Kalman (eficiencia)", color: "--series-4" },
+              combinado: { name: "Elo+QB + Kalman", color: "--series-5" } };
 
 function tiles() {
   const R = D.resumen, el = $("tiles");
@@ -371,7 +381,8 @@ function tiles() {
 function vivoChart() {
   const v = D.vivo; if (!v.length) { $("ch-vivo").innerHTML = '<p class="note">Sin semanas evaluadas.</p>'; return; }
   const weeks = [...new Set(v.map(r => r.semana))].sort((a, b) => a - b);
-  const series = ["elo_qb", "mercado", "elo"].map(k => ({ ...SER[k],
+  const present = ["elo_qb", "mercado", "kalman", "combinado", "elo"].filter(k => v.some(r => r.modelo === k));
+  const series = present.map(k => ({ ...SER[k],
     values: weeks.map(w => (v.find(r => r.semana === w && r.modelo === k) || {}).log_loss ?? null) }));
   if (weeks.length >= 2) {
     legend($("lg-vivo"), series);
@@ -433,16 +444,17 @@ function proxima() {
   if (!G.length) { $("tb-resumen").innerHTML = '<p class="note">Sin predicciones guardadas para esta semana.</p>'; return; }
   const tot = Object.fromEntries(T.map(t => [t.partido, t]));
   objTable($("tb-resumen"), G.map(g => ({ ...g, ...(tot[g.partido] || {}) })),
-    ["partido", "gana_modelo", "prob_modelo_%", "prob_mercado_%", "spread_modelo", "spread_mercado", "lado_vs_spread",
-     "total_mercado", "total_propio", "p_over_%", "alerta_qb"],
-    ["partido", "gana (modelo)", "prob. modelo %", "prob. mercado %", "spread modelo", "spread mercado", "lado vs spread",
-     "total mercado", "total propio", "p_over %", "⚠ alerta QB"]);
+    ["partido", "gana_modelo", "prob_modelo_%", "prob_mercado_%", "spread_modelo", "spread_kalman", "spread_mercado",
+     "discrepa_kalman", "lado_vs_spread", "total_mercado", "total_propio", "p_over_%", "alerta_qb"],
+    ["partido", "gana (modelo)", "prob. modelo %", "prob. mercado %", "spread Elo+QB", "spread Kalman", "spread mercado",
+     "⚑ discrepancia", "lado vs spread", "total mercado", "total propio", "p_over %", "⚠ alerta QB"]);
   const sel = $("sel-partido");
   sel.innerHTML = G.map((g, i) => `<option value="${i}">${esc(g.partido)}</option>`).join("");
   const show = () => {
     const g = G[+sel.value], [away, home] = g.partido.split(" @ ");
     const d = $("detalle");
     d.innerHTML = `<p class="note">QBs: ${esc(g["QBs (visita vs local)"])}</p>
+      ${g.discrepa_kalman ? `<p class="note"><b>⚑ Discrepancia:</b> el Kalman (eficiencia) ve ${esc(g.spread_kalman)} y Elo+QB ${esc(g.spread_modelo)}. En 2011-2024, en partidos así el resultado cayó del lado del Kalman 55% de las veces.</p>` : ""}
       ${g.alerta_qb ? `<p class="note"><b>⚠ Alerta QB:</b> ${esc(g.alerta_qb)}. El modelo usa al titular de siempre; el mercado ya considera que podría no jugar.</p>` : ""}
       <h3>Desglose del spread (puntos, + favorece a ${esc(home)})</h3><div></div>
       <h3>Puntos por equipo</h3><div></div>
@@ -450,8 +462,8 @@ function proxima() {
       <h3>Receptores principales</h3><div></div>
       <h3>Corredores principales</h3><div></div>`;
     const divs = d.querySelectorAll(":scope > div");
-    objTable(divs[0], [g], ["equipos", "localia", "descanso", "cambio_qb_local", "cambio_qb_visita", "spread_modelo", "spread_mercado"],
-      ["equipos", "localía", "descanso", "cambio QB local", "cambio QB visita", "= spread modelo", "spread mercado"]);
+    objTable(divs[0], [g], ["equipos", "localia", "descanso", "cambio_qb_local", "cambio_qb_visita", "spread_modelo", "spread_kalman", "spread_mercado"],
+      ["equipos", "localía", "descanso", "cambio QB local", "cambio QB visita", "= spread Elo+QB", "spread Kalman", "spread mercado"]);
     objTable(divs[1], E.filter(e => e.equipo === away || e.equipo === home),
       ["equipo", "lado", "puntos", "TDs", "TD_pase", "TD_carrera", "TD_def_st", "FGs", "p_3mas_TDs_%", "p_2mas_FGs_%"],
       ["equipo", "lado", "puntos", "TDs", "TD pase", "TD carrera", "TD def/ST", "FGs", "P(≥3 TDs) %", "P(≥2 FGs) %"]);
@@ -470,7 +482,7 @@ function proxima() {
   sel.onchange = show; show();
 }
 
-const ICON = { aceptada: "✓", confirmada: "✓", rechazada: "✕", ajustada: "≈", pendiente: "…" };
+const ICON = { aceptada: "✓", confirmada: "✓", rechazada: "✕", ajustada: "≈", pendiente: "…", "en prueba": "◐" };
 let filtro = "todas";
 function bitacora() {
   const estados = ["todas", ...new Set(D.bitacora.map(r => r.estado))];
@@ -484,8 +496,13 @@ function bitacora() {
   $("tb-bit").innerHTML = h + "</tbody></table>";
 }
 
+function eficiencia() {
+  const E = rowsOf(D.eficiencia);
+  objTable($("tb-ef"), E, ["rank", "equipo", "ofensiva", "defensiva", "neto"],
+    ["#", "equipo", "ofensiva (sin QB)", "defensiva", "neto"]);
+}
 function renderCharts() { vivoChart(); historia(); calib(); }
-tiles(); renderCharts(); proxima(); bitacora();
+tiles(); renderCharts(); proxima(); eficiencia(); bitacora();
 let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(renderCharts, 150); });
 </script>
 </body>

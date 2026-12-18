@@ -32,7 +32,7 @@ def _vivo_partidos(season: int = TEMPORADA) -> pl.DataFrame:
     """Predicciones de partidos guardadas antes del kickoff, unidas a su resultado."""
     s = pl.read_parquet(panel.RAW / "schedules.parquet").filter(pl.col("season") == season)
     rows = []
-    for model in ("elo_qb", "elo"):
+    for model in panel.MODELOS_VIVO:
         files = sorted(glob.glob(str(panel._pred_dir(season) / f"semana_*_{model}.csv")))
         if not files:
             continue
@@ -82,7 +82,9 @@ def resumen(season: int = TEMPORADA) -> dict:
                     "log_loss": float((x["log_loss"] * x["partidos"]).sum() / n),
                     "ats_aciertos": int(x["ats_aciertos"].fill_null(0).sum()),
                     "ats_partidos": int(x["ats_partidos"].fill_null(0).sum())}
+        mods = set(w["modelo"].to_list())
         r.update({"modelo": tot("elo_qb"), "elo_base": tot("elo"), "mercado": tot("mercado"),
+                  **{m: tot(m) for m in ("kalman", "combinado") if m in mods},
                   "semanas_evaluadas": sorted(w["semana"].unique().to_list())})
     if "puntos" in ev:
         t = ev["puntos"].filter(pl.col("semana") == "total").row(0, named=True)
@@ -173,6 +175,12 @@ def proxima_semana(season: int = TEMPORADA, top_props: int = 3) -> dict:
                .sort("team"))
         out["props_qb"], out["props_receptores"], out["props_corredores"] = qbs.sort("team"), rec, rbs
     return out
+
+
+def eficiencia(season: int = TEMPORADA) -> pl.DataFrame:
+    """Ranking por eficiencia (Kalman): ofensiva sin QB y defensiva, EPA/jugada (+ = mejor)."""
+    from nflpred.team import kalman
+    return kalman.current_ratings(season)
 
 
 def bitacora() -> pl.DataFrame:
