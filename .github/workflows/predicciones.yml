@@ -4,10 +4,11 @@ name: Predicciones semanales
 
 on:
   schedule:
-    # Horas en UTC (CDMX = UTC-6). GitHub puede retrasar unos minutos las corridas programadas.
+    # Horas en UTC (CDMX = UTC-6).
     - cron: "17 15 * * 2"   # martes 09:17 CDMX: resultados de la semana anterior + nueva semana
-    - cron: "17 22 * * 3"   # miércoles 16:17 CDMX: reporte final para el jueves
-    - cron: "17 15 * * 6"   # sábado 09:17 CDMX: reporte final para sábado, domingo y lunes
+    # GitHub puede retrasar varias horas las corridas programadas (el 19-dic: 4 h). Se dejan con margen.
+    - cron: "17 18 * * 3"   # miércoles 12:17 CDMX: reporte final para el jueves (kickoff 19:15)
+    - cron: "17 11 * * 6"   # sábado 05:17 CDMX: reporte final para sábado, domingo y lunes
   workflow_dispatch:          # botón "Run workflow" en la pestaña Actions
     inputs:
       week:
@@ -58,6 +59,7 @@ jobs:
           fi
 
       - name: Commit de predicciones
+        if: ${{ !cancelled() }}   # aunque un paso haya fallado, se guarda lo que sí salió
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

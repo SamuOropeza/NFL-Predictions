@@ -59,7 +59,7 @@ def en_vivo_por_semana(season: int = TEMPORADA) -> pl.DataFrame:
                     "aciertos": int(((x["elo_prob_home"].to_numpy() > 0.5) == (y == 1)).sum()),
                     "log_loss": metrics.log_loss(x["elo_prob_home"].to_numpy(), y),
                     "ats_aciertos": int(((ats["pick_ats"] == ats["home_team"]) ==
-                                         (ats["result"] > ats["mercado_spread_home"])).sum()),
+                                         (ats["result"] > ats["mercado_spread_home"])).sum()) if ats.height else 0,
                     "ats_partidos": ats.height})
         if model == "elo_qb":
             out.append({"semana": wk, "modelo": "mercado", "partidos": x.height,

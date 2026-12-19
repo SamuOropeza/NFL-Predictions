@@ -113,8 +113,20 @@ if __name__ == "__main__":
         write_live_report()
         sys.exit(0)
     print(f"\nSemana a predecir: {week}")
-    panel.predecir_partidos(week, SEASON)
-    panel.predecir_kalman(week, SEASON)
-    panel.predecir_puntos(week, SEASON)
-    panel.predecir_props(week, SEASON)
-    write_live_report()
+    # Cada paso es independiente: si uno falla, los demás siguen y se guarda lo que salió bien.
+    errores = []
+    for nombre, paso in (("partidos", panel.predecir_partidos), ("kalman", panel.predecir_kalman),
+                         ("puntos", panel.predecir_puntos), ("props", panel.predecir_props)):
+        try:
+            paso(week, SEASON)
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            traceback.print_exc()
+            errores.append(f"{nombre}: {type(e).__name__}: {e}")
+    try:
+        write_live_report()
+    except Exception as e:  # noqa: BLE001
+        errores.append(f"reporte: {type(e).__name__}: {e}")
+    if errores:
+        print("\nPASOS CON ERROR:\n  " + "\n  ".join(errores))
+        sys.exit(1)   # la corrida se marca en rojo, pero el commit de lo que sí salió se hace igual

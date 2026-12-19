@@ -124,8 +124,11 @@ def alertas_qb(season: int, week: int) -> dict[str, str]:
     f = RAW / "injuries.parquet"
     if not f.exists():
         return {}
-    inj = (pl.read_parquet(f).filter((pl.col("season") == season) & (pl.col("week") == week))
-           .sort("date_modified").group_by("gsis_id").last())
+    inj = pl.read_parquet(f).filter((pl.col("season") == season) & (pl.col("week") == week))
+    # nflverse no siempre trae date_modified (2026 ya no): si está, se usa el reporte más reciente
+    if "date_modified" in inj.columns:
+        inj = inj.sort("date_modified")
+    inj = inj.unique(subset="gsis_id", keep="last", maintain_order=True)
     out: dict[str, str] = {}
     for gid, hq, aq, hn, an, ht, at in s.select("game_id", "home_qb_id", "away_qb_id", "home_qb_name", "away_qb_name",
                                               "home_team", "away_team").iter_rows():
@@ -462,7 +465,8 @@ def evaluar_en_vivo(season: int = TEMPORADA) -> dict[str, pl.DataFrame]:
                 "mercado_aciertos_%": round(100 * metrics.accuracy(dd["mercado_prob_home"].to_numpy(), yy), 1),
                 "log_loss": round(metrics.log_loss(dd["elo_prob_home"].to_numpy(), yy), 4),
                 "mercado_log_loss": round(metrics.log_loss(dd["mercado_prob_home"].to_numpy(), yy), 4),
-                "ats_%": round(100 * float(((ats["pick_ats"] == ats["home_team"]) ==
+                # sin partidos contra el spread (p. ej. solo hubo un push) → vacío, no error
+                "ats_%": None if ats.is_empty() else round(100 * float(((ats["pick_ats"] == ats["home_team"]) ==
                                             (ats["result"] > ats["mercado_spread_home"])).mean()), 1),
             })
     if rows:
@@ -490,7 +494,7 @@ def evaluar_en_vivo(season: int = TEMPORADA) -> dict[str, pl.DataFrame]:
                     "semana": "total" if wk is None else str(wk), "partidos": x.height,
                     "error_total_propio": round(float((x["total_propio"] - x["total_real"]).abs().mean()), 2),
                     "error_total_mercado": round(float((x["total_mercado"] - x["total_real"]).abs().mean()), 2),
-                    "over_under_acierto_%": round(100 * float(((ou["total_propio"] > ou["total_mercado"]) ==
+                    "over_under_acierto_%": None if ou.is_empty() else round(100 * float(((ou["total_propio"] > ou["total_mercado"]) ==
                                                                (ou["total_real"] > ou["total_mercado"])).mean()), 1),
                     "error_TDs_por_equipo": None if td_err is None else round(float(td_err), 3),
                 })
