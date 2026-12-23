@@ -1,6 +1,6 @@
 # Prueba en vivo 2026
 
-Actualizado automáticamente: 2026-12-22 14:50 (hora de CDMX). Solo cuentan predicciones guardadas **antes** de cada kickoff.
+Actualizado automáticamente: 2026-12-23 16:59 (hora de CDMX). Solo cuentan predicciones guardadas **antes** de cada kickoff.
 
 ## Partidos (Elo + QB = principal; Elo = referencia; Kalman = segunda opinión por eficiencia; combinado = Elo+QB + Kalman)
 
