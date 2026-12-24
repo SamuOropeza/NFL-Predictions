@@ -160,18 +160,27 @@ def proxima_semana(season: int = TEMPORADA, top_props: int = 3) -> dict:
         out["puntos"] = panel.tabla_puntos(pl.read_csv(fp))
     props = panel._ultimos_props(wk, season, antes_de_kickoff=False)
     if props is not None:
+        c = panel._c
         qbs = props.filter(pl.col("position") == "QB").select(
-            "team", "opp", "nombre", "pass_yds_media", *panel._cols_td_pase(props),
-            "rush_yds_media", pl.col("p_anytime_td").alias("p_anota_td"))
+            "team", "opp", "nombre", c(props, "pass_yds_media", "yds_pase_esperado"), c(props, "pass_yds_prom", "yds_pase_prom"),
+            c(props, "pass_yds_p10", "yds_pase_p10"), c(props, "pass_yds_p90", "yds_pase_p90"),
+            c(props, "pass_td_esp", "td_pase_esperado"), c(props, "p_pase_td_2mas", "p_2mas_td_pase"),
+            c(props, "rush_yds_media", "yds_tierra_esperado"), c(props, "p_anytime_td", "p_anota_td"))
         rec = (props.filter(pl.col("position").is_in(["WR", "TE"])).sort("rec_yds_media", descending=True)
                .group_by("team", maintain_order=True).head(top_props)
-               .select("team", "opp", "nombre", "position", "rec_yds_media", "rec_yds_p10", "rec_yds_p90",
-                       "rec_media", "rush_yds_media", pl.col("p_anytime_td").alias("p_anota_td"))
+               .select("team", "opp", "nombre", "position", "targets_esp",
+                       c(props, "rec_yds_media", "yds_rec_esperado"), c(props, "rec_yds_prom", "yds_rec_prom"),
+                       c(props, "rec_yds_p10", "yds_rec_p10"), c(props, "rec_yds_p90", "yds_rec_p90"),
+                       c(props, "rec_media", "recepciones_esperado"), c(props, "rec_prom", "recepciones_prom"),
+                       c(props, "p_anytime_td", "p_anota_td"), "practice_status")
                .sort("team"))
         rbs = (props.filter(pl.col("position") == "RB").sort("acarreos_esp", descending=True)
                .group_by("team", maintain_order=True).head(2)
-               .select("team", "opp", "nombre", "acarreos_esp", "rush_yds_media", "rush_yds_p10", "rush_yds_p90",
-                       "rec_yds_media", "rec_media", pl.col("p_anytime_td").alias("p_anota_td"))
+               .select("team", "opp", "nombre", "acarreos_esp",
+                       c(props, "rush_yds_media", "yds_tierra_esperado"), c(props, "rush_yds_prom", "yds_tierra_prom"),
+                       c(props, "rush_yds_p10", "yds_tierra_p10"), c(props, "rush_yds_p90", "yds_tierra_p90"),
+                       c(props, "rec_yds_media", "yds_rec_esperado"), c(props, "rec_media", "recepciones_esperado"),
+                       c(props, "p_anytime_td", "p_anota_td"), "practice_status")
                .sort("team"))
         out["props_qb"], out["props_receptores"], out["props_corredores"] = qbs.sort("team"), rec, rbs
     return out
@@ -181,6 +190,20 @@ def eficiencia(season: int = TEMPORADA) -> pl.DataFrame:
     """Ranking por eficiencia (Kalman): ofensiva sin QB y defensiva, EPA/jugada (+ = mejor)."""
     from nflpred.team import kalman
     return kalman.current_ratings(season)
+
+
+def simulacion(season: int = TEMPORADA) -> dict | None:
+    """Última simulación guardada (reports/simulacion_<temporada>.csv), si existe."""
+    f = ROOT / "reports" / f"simulacion_{season}.csv"
+    if not f.exists():
+        return None
+    df = pl.read_csv(f)
+    nota = ""
+    meta = ROOT / "reports" / f"simulacion_{season}.json"
+    if meta.exists():
+        nota = json.loads(meta.read_text(encoding="utf-8")).get("nota", "")
+    gen = json.loads(meta.read_text(encoding="utf-8")).get("generado", "") if meta.exists() else ""
+    return {"cols": df.columns, "rows": [list(r) for r in df.iter_rows()], "nota": nota, "generado": gen}
 
 
 def bitacora() -> pl.DataFrame:

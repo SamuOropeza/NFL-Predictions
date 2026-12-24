@@ -1,0 +1,7 @@
+{
+  "temporada": 2026,
+  "simulaciones": 10000,
+  "partidos_restantes": 48,
+  "generado": "2026-12-24 14:30",
+  "nota": "10,000 temporadas simuladas con Elo+QB (actualización caliente) para los 48 partidos que faltan y los playoffs. Desempates simplificados (sin todas las reglas de la NFL). Partidos futuros sin QB definido: se asume el titular más reciente."
+}

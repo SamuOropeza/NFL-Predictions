@@ -60,8 +60,72 @@ def payload() -> dict:
             "props_corredores": _rows(prox.get("props_corredores")),
         },
         "eficiencia": _rows(progreso.eficiencia()),
+        "simulacion": progreso.simulacion(),
         "bitacora": progreso.bitacora().to_dicts(),
+        "apuestas": _apuestas(prox["semana"]),
+        "calc": _calc(prox["semana"]),
     })
+
+
+def _calc(semana: int) -> dict | None:
+    """Datos de la calculadora de apuestas: medias por jugador, distribuciones y medias por partido."""
+    import glob as _g
+    from nflpred import apuestas as A
+    season = progreso.TEMPORADA
+    base = ROOT / "predictions" / str(season)
+    files = sorted(_g.glob(str(base / f"props_semana_{semana:02d}_*.csv")))
+    dist_f = base / "props_distribuciones.json"
+    if not files or not dist_f.exists():
+        return None
+    pr = pl.read_csv(files[-1], infer_schema_length=None)
+    sched = pl.read_parquet(ROOT / "data" / "raw" / "schedules.parquet").filter(
+        (pl.col("season") == season) & (pl.col("week") == semana))
+    name = {r["game_id"]: f"{r['away_team']} @ {r['home_team']}" for r in sched.iter_rows(named=True)}
+    cols = [c for c in ["game_id", "nombre", "team", "position", "pass_yds_media", "rec_yds_media", "rec_media",
+                        "rush_yds_media", "targets_esp", "acarreos_esp", "intentos_esp", "p_anytime_td", "pass_td_esp",
+                        "report_status"] if c in pr.columns]
+    jug = pr.select(cols).filter(pl.col("report_status").is_null() | ~pl.col("report_status").is_in(["Out"]))
+    partidos = []
+    pf, ef = base / f"semana_{semana:02d}_puntos.csv", base / f"semana_{semana:02d}_elo_qb.csv"
+    if pf.exists():
+        pts = pl.read_csv(pf, infer_schema_length=None)
+        elo = pl.read_csv(ef, infer_schema_length=None).select("game_id", "elo_spread_home") if ef.exists() else None
+        g = pts.join(sched.select("game_id", "spread_line"), on="game_id", how="left")
+        if elo is not None:
+            g = g.join(elo, on="game_id", how="left")
+        for r in g.iter_rows(named=True):
+            sl, es = r.get("spread_line"), r.get("elo_spread_home")
+            margen = sl + A.PESO_MODELO_MARGEN * (es - sl) if sl is not None and es is not None else (es or 0.0)
+            partidos.append({"game_id": r["game_id"], "partido": name.get(r["game_id"]), "local": r["home_team"],
+                             "visita": r["away_team"], "total": r["total_con_mercado"], "pts_local": r["pts_esp_local"],
+                             "pts_visita": r["pts_esp_visita"], "td_local": r["td_esp_local"], "td_visita": r["td_esp_visita"],
+                             "margen": margen, "spread_line": sl, "total_line": r["total_mercado"]})
+    return {"semana": semana, "archivo": Path(files[-1]).name, "nombres": name,
+            "dist": json.loads(dist_f.read_text(encoding="utf-8")), "jugadores": _rows(jug), "partidos": partidos,
+            "sd": A.SD, "margen_casa": A.MARGEN}
+
+
+def _apuestas(semana: int) -> dict | None:
+    from nflpred import apuestas as A
+    try:
+        r = A.liquidar(progreso.TEMPORADA if hasattr(progreso, "TEMPORADA") else 2026)
+    except Exception as e:  # sin archivos todavía
+        print(f"[dashboard] apuestas: {e}")
+        return None
+    B, P, bolsa = r["apuestas"], r["parlays"], r["bolsa"]
+    if B.is_empty():
+        return None
+    cols = ["id", "semana", "partido", "kickoff_et", "categoria", "tipo", "seleccion", "prob", "cuota", "cuota_americana",
+            "fuente", "valor", "prob_mercado", "seleccion_modelo", "estado", "puntos"]
+    pc = ["semana", "parlay", "descripcion", "detalle", "prob", "cuota", "valor", "estado", "puntos"]
+    sem_max = int(B["semana"].max())
+    return {
+        "semana": semana if semana in B["semana"].to_list() else sem_max,
+        "apuestas": _rows(B.select([c for c in cols if c in B.columns])),
+        "parlays": _rows(P.select([c for c in pc if c in P.columns])) if not P.is_empty() else None,
+        "bolsa": bolsa.to_dicts() if not bolsa.is_empty() else [],
+        "inicial": A.BOLSA_INICIAL, "margen": A.MARGEN,
+    }
 
 
 def generar(path: Path = OUT) -> Path:
@@ -111,6 +175,13 @@ header .meta { color: var(--text-secondary); }
 header button { margin-left: auto; background: var(--surface-1); color: var(--text-primary);
        border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; font: inherit; }
 nav { padding: 0 28px 12px; display: flex; gap: 6px; flex-wrap: wrap; }
+nav.tabs button { background: var(--surface-1); color: var(--text-secondary); border: 1px solid var(--border);
+  border-radius: 999px; padding: 6px 16px; font: inherit; font-weight: 600; cursor: pointer; }
+nav.tabs button[aria-selected="true"] { color: var(--text-primary); border-color: var(--text-secondary); }
+.tab { display: grid; gap: 16px; }
+.tab[hidden] { display: none; }
+#tb-resumen tbody tr { cursor: pointer; }
+#tb-resumen tbody tr:hover td { background: var(--surface-0); }
 nav a { color: var(--text-secondary); text-decoration: none; padding: 4px 10px; border-radius: 999px;
         border: 1px solid var(--border); background: var(--surface-1); font-size: 13px; }
 nav a:hover { color: var(--text-primary); }
@@ -154,6 +225,24 @@ td.num, th.num { text-align: right; }
        border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .filters button[aria-pressed="true"] { color: var(--text-primary); border-color: var(--text-secondary); }
 .note { color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
+.parlays { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.parlay { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; display: grid; gap: 6px; align-content: start; }
+.parlay .t { font-weight: 650; display: flex; justify-content: space-between; gap: 8px; }
+.parlay ul { margin: 0; padding-left: 18px; font-size: 12.5px; }
+.parlay .nums { display: flex; gap: 14px; font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--text-secondary); }
+.parlay .nums b { color: var(--text-primary); font-size: 15px; display: block; }
+.est-ganó { color: var(--good-text); } .est-perdió { color: var(--critical-text); }
+.est-pendiente, .est-anulada, .est-empate { color: var(--text-secondary); }
+.star { color: var(--text-primary); font-weight: 700; }
+.calc { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; margin-bottom: 12px; }
+.calc label { display: grid; gap: 3px; font-size: 12px; color: var(--text-secondary); }
+input.ctl { font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+.res { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin-bottom: 10px; }
+.res .tile .v { font-size: 24px; }
+.mini { display: flex; gap: 2px; align-items: end; height: 60px; margin-top: 6px; }
+.btn { background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border); border-radius: 999px;
+       padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer; }
+select.ctl { font: inherit; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
 h3 { font-size: 13px; margin: 14px 0 6px; font-weight: 600; }
 </style>
 </head>
@@ -163,11 +252,14 @@ h3 { font-size: 13px; margin: 14px 0 6px; font-weight: 600; }
   <span class="meta" id="meta"></span>
   <button id="theme" type="button">Modo claro/oscuro</button>
 </header>
-<nav>
-  <a href="#vivo">En vivo</a><a href="#historia">Historia</a><a href="#calibracion">Calibración</a>
-  <a href="#proxima">Próxima semana</a><a href="#eficiencia">Eficiencia</a><a href="#bitacora">Bitácora</a>
+<nav class="tabs" role="tablist">
+  <button type="button" role="tab" data-tab="modelo">Modelo</button>
+  <button type="button" role="tab" data-tab="temporada">Temporada</button>
+  <button type="button" role="tab" data-tab="partido">Partido</button>
+  <button type="button" role="tab" data-tab="apuestas">Apuestas</button>
 </nav>
 <main>
+<div class="tab" id="tab-modelo">
   <section id="vivo">
     <h2>Prueba en vivo 2026</h2>
     <p class="sub">Solo cuentan predicciones guardadas antes de cada kickoff.</p>
@@ -204,29 +296,94 @@ h3 { font-size: 13px; margin: 14px 0 6px; font-weight: 600; }
     <details><summary>Ver tabla</summary><div class="tbl" id="tb-cal"></div></details>
   </section>
 
-  <section id="proxima">
-    <h2 id="prox-title">Próxima semana</h2>
-    <p class="sub"><b>lado_vs_spread</b> no es el ganador: es el lado que el modelo ve mejor que la línea (p. ej. <i>WAS +3.0</i> = WAS pierde por menos de 3 o gana).
-      <b>p_over</b> cerca de 50% = sin ventaja contra la línea de totales.
-      <b>⚠ alerta QB</b> = el QB titular aparece en el reporte de lesiones: el modelo no lo sabe, el mercado sí.
-      <b>⚑ discrepancia</b> = Kalman (eficiencia) y Elo+QB (resultados) difieren 3+ pts: partidos donde récord y juego real cuentan historias distintas.</p>
-    <div class="tbl" id="tb-resumen"></div>
-    <h3 style="margin-top:18px">Ver un partido <select id="sel-partido" style="margin-left:8px;font:inherit;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)"></select></h3>
-    <div id="detalle"></div>
-  </section>
-
-  <section id="eficiencia">
-    <h2>Ranking por eficiencia (Kalman)</h2>
-    <p class="sub">Fuerza de cada equipo en EPA por jugada, con el QB separado: <b>ofensiva</b> = el resto de la ofensiva (sin QB), <b>defensiva</b> (+ = mejor). Es la segunda opinión del modelo: no ve récords, ve cómo juegan.</p>
-    <div class="tbl" id="tb-ef"></div>
-  </section>
-
   <section id="bitacora">
     <h2>Bitácora de hipótesis</h2>
     <p class="sub">Cada idea con su prueba y su resultado. Se edita en <code>reports/bitacora.json</code>.</p>
     <div class="filters" id="flt"></div>
     <div class="tbl" id="tb-bit"></div>
   </section>
+</div>
+
+<div class="tab" id="tab-temporada" hidden>
+  <section id="proxima">
+    <h2 id="prox-title">Próxima semana</h2>
+    <p class="sub"><b>Haz clic en un partido</b> para ver su detalle con jugadores.
+      <b>lado vs spread</b> no es el ganador: es el lado que el modelo ve mejor que la línea (p. ej. <i>WAS +3.0</i> = WAS pierde por menos de 3 o gana).
+      <b>p_over</b> cerca de 50% = sin ventaja contra la línea de totales.
+      <b>⚠ alerta QB</b> = el QB titular aparece en el reporte de lesiones: el modelo no lo sabe, el mercado sí.
+      <b>⚑ discrepancia</b> = Kalman (eficiencia) y Elo+QB (resultados) difieren 3+ pts.</p>
+    <div class="tbl" id="tb-resumen"></div>
+  </section>
+
+  <section id="simulacion">
+    <h2>Simulación de la temporada</h2>
+    <div id="sim"></div>
+  </section>
+
+  <section id="puntos">
+    <h2>Puntos por equipo esta semana</h2>
+    <p class="sub">Desglose con el mercado como referencia (lo más preciso). Cuadra: puntos = 6.96 × TDs + 3 × FGs.</p>
+    <div class="tbl" id="tb-equipos-all"></div>
+  </section>
+
+  <section id="eficiencia">
+    <h2>Ranking por eficiencia (Kalman)</h2>
+    <p class="sub">Fuerza de cada equipo en EPA por jugada, con el QB separado: <b>ofensiva</b> = el resto de la ofensiva (sin QB), <b>defensiva</b> (+ = mejor). No ve récords: ve cómo juegan.</p>
+    <div class="tbl" id="tb-ef"></div>
+  </section>
+</div>
+
+<div class="tab" id="tab-partido" hidden>
+  <section>
+    <h2>Partido <select id="sel-partido" style="margin-left:8px;font:inherit;padding:3px 6px;border-radius:6px;border:1px solid var(--border);background:var(--surface-1);color:var(--text-primary)"></select></h2>
+    <p class="sub"><b>esperado</b> = lo que el modelo espera para ESTE partido (su promedio reciente ajustado por rival, marcador esperado, QB de hoy y lesiones).
+      <b>prom.</b> = su promedio reciente, sin contexto. <b>p10–p90</b> = el 80% de las veces el resultado cae en ese rango.
+      <b>P(anota)</b> = que el jugador anote él mismo (por tierra o recibiendo; en un QB solo por tierra).</p>
+    <div id="detalle"></div>
+  </section>
+</div>
+<div class="tab" id="tab-apuestas" hidden>
+  <section>
+    <h2>Calculadora: ¿qué tan probable es esta línea?</h2>
+    <p class="sub">Para cuando la casa no ofrece la línea que quieres o la movió. Elige partido, jugador o mercado y escribe la línea:
+      el modelo te da la probabilidad de <b>más</b> y de <b>menos</b>, con su cuota justa (sin margen).
+      Si escribes la cuota que te ofrecen, te dice si tiene <b>valor</b> (prob × cuota − 1 &gt; 0). Usa líneas en .5 para evitar empates.</p>
+    <div class="calc">
+      <label>Partido <select class="ctl" id="c-partido"></select></label>
+      <label>Mercado <select class="ctl" id="c-quien"></select></label>
+      <label>Estadística <select class="ctl" id="c-stat"></select></label>
+      <label>Línea <input class="ctl" id="c-linea" type="number" step="0.5" style="width:90px"></label>
+      <label>Cuota que te ofrecen <input class="ctl" id="c-cuota" placeholder="-115 o 1.87" style="width:110px"></label>
+      <label>para <select class="ctl" id="c-lado"><option value="mas">Más de</option><option value="menos">Menos de</option></select></label>
+    </div>
+    <div id="c-out"></div>
+    <h3>Mi parlay</h3>
+    <div id="c-parlay"><p class="note">Agrega selecciones con los botones "+ parlay".</p></div>
+  </section>
+  <section>
+    <h2>Bolsa de puntos</h2>
+    <p class="sub">Apuestas simuladas, sin dinero. La bolsa empieza en 100 puntos y apuesta 1 punto a cada parlay sugerido y a cada apuesta marcada con ★.
+      Si las probabilidades están bien, la bolsa debería ir cerca de lo <b>esperado</b>. Perder mucho más que eso significaría que el modelo está sobreconfiado.</p>
+    <div class="tiles" id="ap-tiles"></div>
+    <div id="ap-bolsa"></div>
+  </section>
+  <section>
+    <h2>Parlays sugeridos <span id="ap-sem" class="meta"></span></h2>
+    <p class="sub">Las piernas son de partidos distintos, así que se tratan como independientes: la probabilidad y la cuota se multiplican.</p>
+    <div class="parlays" id="ap-parlays"></div>
+  </section>
+  <section>
+    <h2>Apuestas de la semana</h2>
+    <p class="sub"><b>Casa real</b>: ganador, spread y total, con las cuotas reales de las casas (nflverse). <b>valor</b> = prob × cuota − 1 contra esa cuota.
+      La probabilidad de ganador mezcla el modelo con el mercado, porque en pruebas el modelo solo sobreestimaba a los no favoritos.<br>
+      <b>Casa simulada</b>: props de jugador. La línea es la mediana de sus últimos 8 partidos y la cuota sale de la probabilidad del modelo con 5% de margen, así que su ganancia esperada siempre es ≈ −5%.
+      Que casi todo salga "menos de" es real: en esa línea el over solo pega ~42%, porque las yardas tienen sesgo hacia arriba.<br>
+      <b>paga</b> = puntos que ganas por 1 punto apostado. ★ = la apuesta entra a la bolsa.</p>
+    <div class="filters"><select class="ctl" id="ap-partido"></select></div>
+    <div class="filters" id="ap-tipo"></div>
+    <div id="ap-tabla"></div>
+  </section>
+</div>
 </main>
 
 <script>
@@ -437,10 +594,11 @@ function rowsOf(obj) {
 function objTable(el, rows, cols, heads) {
   table(el, heads || cols, rows.map(r => cols.map(c => r[c])));
 }
+let showGame = () => {};
 function proxima() {
   const P = D.proxima; $("prox-title").textContent = `Próxima semana: ${P.semana}`;
   const G = rowsOf(P.partidos), T = rowsOf(P.totales), E = rowsOf(P.equipos);
-  const Q = rowsOf(P.props_qb), R = rowsOf(P.props_receptores);
+  const Q = rowsOf(P.props_qb), R = rowsOf(P.props_receptores), RB = rowsOf(P.props_corredores);
   if (!G.length) { $("tb-resumen").innerHTML = '<p class="note">Sin predicciones guardadas para esta semana.</p>'; return; }
   const tot = Object.fromEntries(T.map(t => [t.partido, t]));
   objTable($("tb-resumen"), G.map(g => ({ ...g, ...(tot[g.partido] || {}) })),
@@ -448,39 +606,247 @@ function proxima() {
      "discrepa_kalman", "lado_vs_spread", "total_mercado", "total_propio", "p_over_%", "alerta_qb"],
     ["partido", "gana (modelo)", "prob. modelo %", "prob. mercado %", "spread Elo+QB", "spread Kalman", "spread mercado",
      "⚑ discrepancia", "lado vs spread", "total mercado", "total propio", "p_over %", "⚠ alerta QB"]);
+  objTable($("tb-equipos-all"), E,
+    ["equipo", "rival", "lado", "puntos", "TDs", "TD_pase", "TD_carrera", "TD_def_st", "FGs", "p_3mas_TDs_%", "p_2mas_FGs_%"],
+    ["equipo", "rival", "lado", "puntos", "TDs", "TD pase", "TD carrera", "TD def/ST", "FGs", "P(≥3 TDs) %", "P(≥2 FGs) %"]);
   const sel = $("sel-partido");
   sel.innerHTML = G.map((g, i) => `<option value="${i}">${esc(g.partido)}</option>`).join("");
-  const show = () => {
+  $("tb-resumen").querySelectorAll("tbody tr").forEach((tr, i) =>
+    tr.addEventListener("click", () => { sel.value = i; showGame(); showTab("partido"); }));
+  const pick = (rows, a, h) => rows.filter(r => r.team === a || r.team === h);
+  showGame = () => {
     const g = G[+sel.value], [away, home] = g.partido.split(" @ ");
     const d = $("detalle");
-    d.innerHTML = `<p class="note">QBs: ${esc(g["QBs (visita vs local)"])}</p>
+    d.innerHTML = `<p class="note">QBs: ${esc(g["QBs (visita vs local)"])} · gana (modelo): <b>${esc(g.gana_modelo)}</b> ${g["prob_modelo_%"]}% · mercado ${g["prob_mercado_%"] ?? "—"}%</p>
       ${g.discrepa_kalman ? `<p class="note"><b>⚑ Discrepancia:</b> el Kalman (eficiencia) ve ${esc(g.spread_kalman)} y Elo+QB ${esc(g.spread_modelo)}. En 2011-2024, en partidos así el resultado cayó del lado del Kalman 55% de las veces.</p>` : ""}
       ${g.alerta_qb ? `<p class="note"><b>⚠ Alerta QB:</b> ${esc(g.alerta_qb)}. El modelo usa al titular de siempre; el mercado ya considera que podría no jugar.</p>` : ""}
       <h3>Desglose del spread (puntos, + favorece a ${esc(home)})</h3><div></div>
       <h3>Puntos por equipo</h3><div></div>
       <h3>QBs</h3><div></div>
-      <h3>Receptores principales</h3><div></div>
-      <h3>Corredores principales</h3><div></div>`;
+      <h3>Receptores principales (WR/TE)</h3><div></div>
+      <h3>Corredores principales (RB)</h3><div></div>`;
     const divs = d.querySelectorAll(":scope > div");
     objTable(divs[0], [g], ["equipos", "localia", "descanso", "cambio_qb_local", "cambio_qb_visita", "spread_modelo", "spread_kalman", "spread_mercado"],
       ["equipos", "localía", "descanso", "cambio QB local", "cambio QB visita", "= spread Elo+QB", "spread Kalman", "spread mercado"]);
     objTable(divs[1], E.filter(e => e.equipo === away || e.equipo === home),
       ["equipo", "lado", "puntos", "TDs", "TD_pase", "TD_carrera", "TD_def_st", "FGs", "p_3mas_TDs_%", "p_2mas_FGs_%"],
       ["equipo", "lado", "puntos", "TDs", "TD pase", "TD carrera", "TD def/ST", "FGs", "P(≥3 TDs) %", "P(≥2 FGs) %"]);
-    const qc = ["team", "nombre", "pass_yds_media", "pass_td_esp", "p_pase_td_2mas", "rush_yds_media", "p_anota_td"].filter(c => !Q.length || c in Q[0]);
-    objTable(divs[2], Q.filter(q => q.team === away || q.team === home), qc,
-      qc.map(c => ({ team: "equipo", pass_yds_media: "yds pase", pass_td_esp: "TD pase esp.", p_pase_td_2mas: "P(≥2 TD pase)",
-                     rush_yds_media: "yds tierra", p_anota_td: "P(anota él)" }[c] || c)));
-    objTable(divs[3], R.filter(r => r.team === away || r.team === home),
-      ["team", "nombre", "position", "rec_yds_media", "rec_yds_p10", "rec_yds_p90", "rec_media", "rush_yds_media", "p_anota_td"],
-      ["equipo", "nombre", "pos", "yds recepción", "p10", "p90", "recepciones", "yds tierra", "P(anota)"]);
-    const RB = rowsOf(P.props_corredores);
-    objTable(divs[4], RB.filter(r => r.team === away || r.team === home),
-      ["team", "nombre", "acarreos_esp", "rush_yds_media", "rush_yds_p10", "rush_yds_p90", "rec_yds_media", "rec_media", "p_anota_td"],
-      ["equipo", "nombre", "acarreos", "yds tierra", "p10", "p90", "yds recepción", "recepciones", "P(anota)"]);
+    objTable(divs[2], pick(Q, away, home),
+      ["team", "nombre", "yds_pase_esperado", "yds_pase_prom", "yds_pase_p10", "yds_pase_p90", "td_pase_esperado", "p_2mas_td_pase", "yds_tierra_esperado", "p_anota_td"],
+      ["equipo", "nombre", "yds pase esperado", "prom.", "p10", "p90", "TD pase esperado", "P(≥2 TD pase)", "yds tierra esperado", "P(anota)"]);
+    objTable(divs[3], pick(R, away, home),
+      ["team", "nombre", "position", "targets_esp", "yds_rec_esperado", "yds_rec_prom", "yds_rec_p10", "yds_rec_p90", "recepciones_esperado", "recepciones_prom", "p_anota_td", "practice_status"],
+      ["equipo", "nombre", "pos", "targets", "yds rec. esperado", "prom.", "p10", "p90", "recepciones esperado", "prom.", "P(anota)", "práctica"]);
+    objTable(divs[4], pick(RB, away, home),
+      ["team", "nombre", "acarreos_esp", "yds_tierra_esperado", "yds_tierra_prom", "yds_tierra_p10", "yds_tierra_p90", "yds_rec_esperado", "recepciones_esperado", "p_anota_td", "practice_status"],
+      ["equipo", "nombre", "acarreos", "yds tierra esperado", "prom.", "p10", "p90", "yds rec. esperado", "recepciones esperado", "P(anota)", "práctica"]);
   };
-  sel.onchange = show; show();
+  sel.onchange = showGame; showGame();
 }
+
+function simulacion() {
+  const S = D.simulacion, el = $("sim");
+  if (!S) { el.innerHTML = '<p class="note">Todavía no hay simulación (siguiente paso del proyecto).</p>'; return; }
+  el.innerHTML = `<p class="sub">${esc(S.nota)} Generada ${esc(S.generado || "")}.</p>
+    <div class="filters" id="sim-flt"></div><div class="tbl"></div>`;
+  const H = { equipo: "equipo", conferencia: "conf.", division: "división", record_actual: "récord", victorias_proy: "victorias proy.",
+    "playoffs_%": "playoffs %", "gana_division_%": "gana división %", "siembra_1_%": "siembra 1 %",
+    "campeon_conf_%": "campeón conf. %", "super_bowl_%": "Super Bowl %" };
+  let f = "AFC";
+  const draw = () => {
+    $("sim-flt").innerHTML = ["AFC", "NFC"].map(c => `<button type="button" aria-pressed="${c === f}" data-c="${c}">${c}</button>`).join("");
+    $("sim-flt").querySelectorAll("button").forEach(b => b.onclick = () => { f = b.dataset.c; draw(); });
+    const ci = S.cols.indexOf("conferencia");
+    table(el.querySelector(".tbl"), S.cols.map(c => H[c] || c), S.rows.filter(r => r[ci] === f));
+  };
+  draw();
+}
+
+// ---- apuestas ---------------------------------------------------------------
+function apuestas() {
+  const A = D.apuestas;
+  if (!A) { $("ap-tiles").innerHTML = '<p class="note">Todavía no hay apuestas guardadas: corre apuestas.generar(...) o el ciclo semanal.</p>'; return; }
+  const rows = rowsOf(A.apuestas), sem = A.semana;
+  const pc = v => v == null ? "—" : (100 * v).toFixed(1) + "%";
+  const sgn = v => v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(2);
+  // tiles de la bolsa
+  const B = A.bolsa || [];
+  const tot = B.reduce((s, r) => s + r.puntos, 0), esp = B.reduce((s, r) => s + r.puntos_esperados, 0);
+  const n = B.reduce((s, r) => s + r.apuestas, 0), g = B.reduce((s, r) => s + r.ganadas, 0);
+  $("ap-tiles").innerHTML = [
+    ["Bolsa", (A.inicial + tot).toFixed(1), `empezó en ${A.inicial}`],
+    ["Puntos ganados", sgn(tot), `esperados ${sgn(esp)}`],
+    ["Apuestas liquidadas", n, n ? `${g} ganadas (${pct(g, n)})` : "se liquidan cuando se juegan los partidos"],
+  ].map(([k, v, d]) => `<div class="tile"><div class="k">${k}</div><div class="v ${typeof v === "string" && v.startsWith("+") ? "up" : (typeof v === "string" && v.startsWith("-") ? "down" : "")}">${v}</div><div class="d">${d}</div></div>`).join("");
+  if (B.length) objTable($("ap-bolsa"), B, ["semana", "apuestas", "ganadas", "puntos", "puntos_esperados", "bolsa"],
+    ["semana", "apuestas", "ganadas", "puntos", "esperados", "bolsa"]);
+  else $("ap-bolsa").innerHTML = "";
+  // parlays de la semana
+  $("ap-sem").textContent = `· semana ${sem}`;
+  const P = rowsOf(A.parlays).filter(r => r.semana === sem);
+  $("ap-parlays").innerHTML = P.length ? P.map(p => `<div class="parlay">
+      <div class="t"><span>${esc(p.parlay)}</span><span class="est-${esc(p.estado)}">${esc(p.estado)}</span></div>
+      <div class="note" style="margin:0">${esc(p.descripcion)}</div>
+      <ul>${p.detalle.split(" + ").map(l => `<li>${esc(l)}</li>`).join("")}</ul>
+      <div class="nums"><span>prob.<b>${pc(p.prob)}</b></span><span>cuota<b>${p.cuota.toFixed(2)}</b></span>
+        <span>paga<b>+${(p.cuota - 1).toFixed(2)}</b></span><span>gan. esperada<b>${sgn(p.valor)}</b></span></div>
+    </div>`).join("") : '<p class="note">Sin parlays para esta semana.</p>';
+  // tabla de la semana con filtros
+  const wk = rows.filter(r => r.semana === sem);
+  const partidos = [...new Set(wk.map(r => r.partido))];
+  $("ap-partido").innerHTML = `<option value="">Todos los partidos</option>` + partidos.map(p => `<option>${esc(p)}</option>`).join("");
+  const TIPOS = ["Todas", "★ Selección", "Ganador", "Spread", "Total", "Yardas de pase", "Yardas de recepción", "Recepciones", "Yardas por tierra", "Anota TD", "2+ TD de pase"];
+  let tipo = "Todas";
+  const draw = () => {
+    $("ap-tipo").innerHTML = TIPOS.map(t => `<button type="button" aria-pressed="${t === tipo}" data-t="${t}">${t}</button>`).join("");
+    $("ap-tipo").querySelectorAll("button").forEach(b => b.onclick = () => { tipo = b.dataset.t; draw(); });
+    const pf = $("ap-partido").value;
+    const R = wk.filter(r => (!pf || r.partido === pf) && (tipo === "Todas" || (tipo === "★ Selección" ? r.seleccion_modelo : r.tipo === tipo)))
+      .sort((a, b) => b.prob - a.prob).slice(0, 300);
+    let h = `<table><thead><tr><th></th><th>partido</th><th>apuesta</th><th>tipo</th><th class="num">prob.</th><th class="num">cuota</th>
+      <th class="num">americana</th><th class="num">paga</th><th>casa</th><th class="num">valor</th><th>estado</th></tr></thead><tbody>`;
+    for (const r of R) h += `<tr><td class="star">${r.seleccion_modelo ? "★" : ""}</td><td>${esc(r.partido)}</td><td>${esc(r.seleccion)}</td>
+      <td>${esc(r.tipo)}</td><td class="num">${pc(r.prob)}</td><td class="num">${r.cuota.toFixed(2)}</td><td class="num">${esc(r.cuota_americana)}</td>
+      <td class="num">+${(r.cuota - 1).toFixed(2)}</td><td>${esc(r.fuente)}</td>
+      <td class="num ${r.valor > 0 ? "up" : ""}">${r.valor == null ? "—" : (100 * r.valor).toFixed(1) + "%"}</td>
+      <td class="est-${esc(r.estado)}">${esc(r.estado)}</td></tr>`;
+    $("ap-tabla").innerHTML = R.length ? `<div class="tbl" style="max-height:620px">${h}</tbody></table></div>
+      <p class="note">${R.length} apuestas${R.length === 300 ? " (se muestran las 300 más probables)" : ""}.</p>` : '<p class="note">Nada con ese filtro.</p>';
+  };
+  $("ap-partido").onchange = draw;
+  draw();
+}
+
+// ---- calculadora ------------------------------------------------------------
+const C = D.calc;
+const sig = x => 1 / (1 + Math.exp(-x)), lgt = p => Math.log(p / (1 - p));
+function pMasJugador(st, mu, L) {
+  const d = C.dist[st];
+  if (!d || mu == null || mu <= 0) return null;
+  let k = 0; while (k < d.edges.length && d.edges[k] < mu) k++;
+  const q = d.q[k], t = L / mu;
+  let c = 0; for (const v of q) if (v > t) c++;
+  const p = Math.min(1 - 1e-3, Math.max(1e-3, c / q.length));
+  return sig(d.cal[0] + d.cal[1] * lgt(p));
+}
+function poisMas(lam, L) { const k = Math.floor(L) + 1; let s = 0, t = Math.exp(-lam); for (let i = 0; i < k; i++) { s += t; t *= lam / (i + 1); } return 1 - s; }
+function binMas(lam, L, n = 7) { const p = Math.min(0.99, lam / n), k = Math.floor(L) + 1; let s = 0;
+  for (let i = 0; i < k; i++) { let c = 1; for (let j = 0; j < i; j++) c = c * (n - j) / (j + 1); s += c * p ** i * (1 - p) ** (n - i); } return 1 - s; }
+function erf(x) { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x);
+  return s * (1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496735) * t + 0.254829592) * t * Math.exp(-x * x)); }
+const normMas = (mu, sd, L) => 0.5 * (1 - erf((L - mu) / (sd * Math.SQRT2)));
+function cuotaDec(txt) {
+  const v = parseFloat(String(txt).replace(",", ".")); if (!isFinite(v)) return null;
+  if (Math.abs(v) >= 100) return v > 0 ? 1 + v / 100 : 1 + 100 / Math.abs(v);
+  return v > 1 ? v : null;
+}
+const amer = d => d >= 2 ? "+" + Math.round((d - 1) * 100) : String(Math.round(-100 / (d - 1)));
+const STAT_J = [["pass_yds", "Yardas de pase", "pass_yds_media"], ["att", "Intentos de pase", "intentos_esp"], ["td_pase", "TDs de pase", "pass_td_esp"],
+  ["rec_yds", "Yardas de recepción", "rec_yds_media"], ["rec", "Recepciones", "rec_media"], ["tgt", "Targets", "targets_esp"],
+  ["rush_yds", "Yardas por tierra", "rush_yds_media"], ["car", "Acarreos", "acarreos_esp"], ["td", "TDs anotados (tierra + recepción)", "p_anytime_td"]];
+let miParlay = [];
+function calc() {
+  if (!C) { $("c-out").innerHTML = '<p class="note">Sin datos de props para esta semana.</p>'; return; }
+  const J = rowsOf(C.jugadores), G = C.partidos;
+  const gids = Object.keys(C.nombres).filter(g => J.some(j => j.game_id === g) || G.some(x => x.game_id === g));
+  $("c-partido").innerHTML = gids.map(g => `<option value="${g}">${esc(C.nombres[g])}</option>`).join("");
+  const fillQuien = () => {
+    const g = $("c-partido").value, P = G.find(x => x.game_id === g);
+    const js = J.filter(j => j.game_id === g).sort((a, b) => (a.team + a.position + a.nombre).localeCompare(b.team + b.position + b.nombre));
+    $("c-quien").innerHTML = (P ? `<option value="__partido">Partido (puntos, spread)</option>` : "") +
+      js.map((j, i) => `<option value="${i}">${esc(j.team)} · ${esc(j.position)} · ${esc(j.nombre)}${j.report_status ? " (" + esc(j.report_status) + ")" : ""}</option>`).join("");
+    $("c-quien")._js = js; fillStat();
+  };
+  const fillStat = () => {
+    const g = $("c-partido").value, P = G.find(x => x.game_id === g), w = $("c-quien").value;
+    let opts;
+    if (w === "__partido") opts = [["total", "Total de puntos"], ["pts_local", `Puntos de ${P.local}`], ["pts_visita", `Puntos de ${P.visita}`],
+      ["margen", `Margen de ${P.local} (local − visita)`], ["td_local", `TDs de ${P.local}`], ["td_visita", `TDs de ${P.visita}`]];
+    else { const j = $("c-quien")._js[+w]; opts = STAT_J.filter(([, , col]) => j && j[col] != null && j[col] > 0).map(([k, n]) => [k, n]); }
+    $("c-stat").innerHTML = opts.map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("");
+    defLinea(); out();
+  };
+  const ctx = () => {
+    const g = $("c-partido").value, P = G.find(x => x.game_id === g), w = $("c-quien").value, st = $("c-stat").value;
+    if (w === "__partido") {
+      const mu = { total: P.total, pts_local: P.pts_local, pts_visita: P.pts_visita, margen: P.margen, td_local: P.td_local, td_visita: P.td_visita }[st];
+      const sd = st === "total" ? C.sd.total : st === "margen" ? C.sd.margen : C.sd.equipo;
+      const f = st.startsWith("td") ? L => binMas(mu, L) : L => normMas(mu, sd, L);
+      const lbl = $("c-stat").selectedOptions[0].textContent;
+      return { mu, f, nombre: lbl, partido: C.nombres[g], g, step: st.startsWith("td") ? 1 : 0.5 };
+    }
+    const j = $("c-quien")._js[+w], s = STAT_J.find(x => x[0] === st); if (!j || !s) return null;
+    let mu = j[s[2]], f;
+    if (st === "td") { mu = -Math.log(1 - j.p_anytime_td); f = L => poisMas(mu, L); }
+    else if (st === "td_pase") f = L => poisMas(mu, L);
+    else f = L => pMasJugador(st, mu, L);
+    return { mu, f, nombre: `${j.nombre} · ${s[1]}`, partido: C.nombres[g], g, step: ["td", "td_pase", "rec", "tgt", "car", "att"].includes(st) ? 1 : 5 };
+  };
+  const defLinea = () => { const c = ctx(); if (!c) return;
+    $("c-linea").value = $("c-stat").value === "margen" ? (Math.round(c.mu * 2) / 2 + 0.5) : (Math.floor(c.mu) + 0.5); };
+  const out = () => {
+    const c = ctx(); if (!c) { $("c-out").innerHTML = ""; return; }
+    const L = parseFloat($("c-linea").value); if (!isFinite(L)) return;
+    const pm = c.f(L), pn = 1 - pm, of = cuotaDec($("c-cuota").value), lado = $("c-lado").value;
+    const pl_ = lado === "mas" ? pm : pn, val = of ? pl_ * of - 1 : null;
+    const isMargen = $("c-stat").value === "margen";
+    const P = G.find(x => x.game_id === c.g);
+    const txtMas = isMargen ? `${P.local} gana por más de ${L} (${P.local} ${-L > 0 ? "+" : ""}${-L})` : `Más de ${L}`;
+    const txtMenos = isMargen ? `${P.visita} ${L > 0 ? "+" : ""}${L} cubre` : `Menos de ${L}`;
+    const tileP = (t, p, ld) => `<div class="tile"><div class="k">${esc(t)}</div><div class="v">${(100 * p).toFixed(1)}%</div>
+      <div class="d">cuota justa ${(1 / p).toFixed(2)} (${amer(1 / p)}) · casa sim. ${(1 / Math.min(0.97, p * (1 + C.margen_casa))).toFixed(2)}
+      <button class="btn" data-l="${ld}" type="button">+ parlay</button></div></div>`;
+    // tabla de líneas vecinas
+    const st = c.step, base = L, lines = [-3, -2, -1, 0, 1, 2, 3].map(i => base + i * st).filter(x => x >= 0);
+    const vec = `<div class="tbl"><table><thead><tr><th>línea</th>${lines.map(x => `<th class="num">${x}</th>`).join("")}</tr></thead><tbody>
+      <tr><td>P(más de)</td>${lines.map(x => `<td class="num" style="${x === L ? "font-weight:700" : ""}">${(100 * c.f(x)).toFixed(0)}%</td>`).join("")}</tr>
+      <tr><td>P(menos de)</td>${lines.map(x => `<td class="num" style="${x === L ? "font-weight:700" : ""}">${(100 * (1 - c.f(x))).toFixed(0)}%</td>`).join("")}</tr></tbody></table></div>`;
+    $("c-out").innerHTML = `<div class="res">
+        <div class="tile"><div class="k">${esc(c.nombre)}</div><div class="v">${c.mu.toFixed(c.mu < 5 ? 2 : 1)}</div><div class="d">esperado por el modelo${$("c-stat").value === "td" ? " (TDs promedio)" : ""}</div></div>
+        ${tileP(txtMas, pm, "mas")}${tileP(txtMenos, pn, "menos")}
+        ${of ? `<div class="tile"><div class="k">Cuota ofrecida ${of.toFixed(2)} (${amer(of)}) · ${lado === "mas" ? "más" : "menos"}</div>
+          <div class="v ${val > 0 ? "up" : "down"}">${val > 0 ? "+" : ""}${(100 * val).toFixed(1)}%</div>
+          <div class="d">${val > 0 ? "con valor según el modelo" : "sin valor: la casa paga menos de lo que vale"}</div></div>` : ""}
+      </div>${vec}<p class="note">Líneas vecinas: útil cuando la casa mueve el número.</p>`;
+    $("c-out").querySelectorAll("button[data-l]").forEach(b => b.onclick = () => {
+      const m = b.dataset.l === "mas", p = m ? pm : pn;
+      miParlay.push({ g: c.g, partido: c.partido, txt: `${c.nombre}: ${m ? txtMas : txtMenos}`, p,
+        cuota: of && lado === b.dataset.l ? of : 1 / Math.min(0.97, p * (1 + C.margen_casa)), ofrecida: !!(of && lado === b.dataset.l) });
+      drawParlay();
+    });
+  };
+  $("c-partido").onchange = fillQuien; $("c-quien").onchange = fillStat; $("c-stat").onchange = () => { defLinea(); out(); };
+  ["c-linea", "c-cuota", "c-lado"].forEach(id => $(id).oninput = out);
+  fillQuien();
+}
+function drawParlay() {
+  const el = $("c-parlay");
+  if (!miParlay.length) { el.innerHTML = '<p class="note">Agrega selecciones con los botones "+ parlay".</p>'; return; }
+  const p = miParlay.reduce((s, x) => s * x.p, 1), c = miParlay.reduce((s, x) => s * x.cuota, 1);
+  const mismo = new Set(miParlay.map(x => x.g)).size < miParlay.length;
+  el.innerHTML = `<div class="tbl"><table><thead><tr><th>pierna</th><th>partido</th><th class="num">prob.</th><th class="num">cuota</th><th></th></tr></thead><tbody>
+    ${miParlay.map((x, i) => `<tr><td>${esc(x.txt)}</td><td>${esc(x.partido)}</td><td class="num">${(100 * x.p).toFixed(1)}%</td>
+      <td class="num">${x.cuota.toFixed(2)}${x.ofrecida ? "" : " (sim.)"}</td><td><button class="btn" data-i="${i}" type="button">quitar</button></td></tr>`).join("")}
+    </tbody></table></div>
+    <div class="res" style="margin-top:10px">
+      <div class="tile"><div class="k">Probabilidad del parlay</div><div class="v">${(100 * p).toFixed(1)}%</div><div class="d">1 de cada ${(1 / p).toFixed(1)}</div></div>
+      <div class="tile"><div class="k">Cuota total</div><div class="v">${c.toFixed(2)}</div><div class="d">${amer(c)} · paga +${(c - 1).toFixed(2)} por punto</div></div>
+      <div class="tile"><div class="k">Ganancia esperada</div><div class="v ${p * c - 1 > 0 ? "up" : "down"}">${p * c - 1 > 0 ? "+" : ""}${(100 * (p * c - 1)).toFixed(1)}%</div>
+        <div class="d">por punto apostado</div></div></div>
+    ${mismo ? '<p class="note">⚠ Hay piernas del mismo partido: están correlacionadas (p. ej. QB con muchas yardas y su WR también), así que la probabilidad real puede ser distinta del producto.</p>' : ""}
+    <button class="btn" id="c-vaciar" type="button">vaciar parlay</button>`;
+  el.querySelectorAll("button[data-i]").forEach(b => b.onclick = () => { miParlay.splice(+b.dataset.i, 1); drawParlay(); });
+  $("c-vaciar").onclick = () => { miParlay = []; drawParlay(); };
+}
+
+function showTab(name) {
+  document.querySelectorAll("nav.tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === name));
+  document.querySelectorAll(".tab").forEach(t => t.hidden = t.id !== "tab-" + name);
+  if (location.hash !== "#" + name) history.replaceState(null, "", "#" + name);
+  if (name === "modelo") renderCharts();
+  scrollTo(0, 0);
+}
+document.querySelectorAll("nav.tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 
 const ICON = { aceptada: "✓", confirmada: "✓", rechazada: "✕", ajustada: "≈", pendiente: "…", "en prueba": "◐" };
 let filtro = "todas";
@@ -501,8 +867,9 @@ function eficiencia() {
   objTable($("tb-ef"), E, ["rank", "equipo", "ofensiva", "defensiva", "neto"],
     ["#", "equipo", "ofensiva (sin QB)", "defensiva", "neto"]);
 }
-function renderCharts() { vivoChart(); historia(); calib(); }
-tiles(); renderCharts(); proxima(); eficiencia(); bitacora();
+function renderCharts() { if (!$("tab-modelo").hidden) { vivoChart(); historia(); calib(); } }
+tiles(); proxima(); simulacion(); eficiencia(); bitacora(); apuestas(); calc();
+showTab(["modelo", "temporada", "partido", "apuestas"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "modelo");
 let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(renderCharts, 150); });
 </script>
 </body>

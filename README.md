@@ -20,7 +20,11 @@ Todas las funciones del panel están en `src/nflpred/panel.py`.
 ## Progreso del modelo y dashboard local
 
 - **`notebooks/progreso_modelo.ipynb`**: cómo vamos en vivo (contra el mercado), historia 2010–2026, calibración y bitácora de hipótesis.
-- **Dashboard local**: `python scripts/generar_dashboard.py --abrir` (o la última celda del notebook). Escribe `dashboard/index.html`, un solo archivo que funciona sin internet. No tiene liga pública y no se sube a GitHub (`.gitignore`).
+- **Apuestas simuladas** (en puntos): `panel.apuestas_semana()` y la pestaña *Apuestas* del dashboard muestran apuestas de partido (cuotas reales) y de jugador (casa simulada), parlays sugeridos y la bolsa de puntos. Ver `reports/apuestas.md`.
+- **Clima**: `panel.ver_clima()` muestra el pronóstico de viento por partido (Open-Meteo, sin clave). Los puntos y los props ya lo aplican solos. Ver `reports/clima.md`.
+- **Simulación de temporada**: `python -m nflpred.simulate.season` (desde `src/`), o automática en cada ciclo. Son 10,000 temporadas simuladas con Elo+QB. Da la probabilidad de playoffs, de ganar la división, la siembra 1, la conferencia y el Super Bowl. Se guarda en `reports/simulacion_2026.csv`.
+- **Dashboard local**: tiene tres pestañas. *Modelo*: cómo vamos, historia, calibración y bitácora. *Temporada*: partidos de la semana, simulación, puntos y ranking por eficiencia. *Partido*: detalle con jugadores, donde *esperado* es lo que espera el modelo y *prom.* es el promedio reciente del jugador.
+- **Dashboard local (cómo generarlo)**: `python scripts/generar_dashboard.py --abrir` (o la última celda del notebook). Escribe `dashboard/index.html`, un solo archivo que funciona sin internet. No tiene liga pública y no se sube a GitHub (`.gitignore`).
 - **Bitácora de hipótesis**: `reports/bitacora.json`. Cada idea con su prueba, resultado y estado (aceptada, rechazada, ajustada, confirmada, pendiente).
 
 ## Automatización (GitHub Actions)

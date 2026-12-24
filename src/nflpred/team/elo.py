@@ -32,6 +32,7 @@ class EloParams:
     playoff_mult: float = 1.2   # en playoffs las diferencias de calidad pesan más
     elo_per_point: float = 25.0 # conversión Elo -> puntos de spread
     mean: float = 1505.0
+    regress_new_coach: float | None = None  # H21: regresión distinta si el equipo estrena head coach
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -62,17 +63,24 @@ def run(games: pl.DataFrame, p: EloParams = EloParams()) -> tuple[pl.DataFrame, 
     g = games.sort(["season", "gameday", "gametime", "game_id"])
     has_adj = "adj_home_pts" in g.columns
     ratings: dict[str, float] = {}
-    season = None
+    seen_season: dict[str, int] = {}
+    seen_coach: dict[str, str | None] = {}
+    has_coach = "home_coach" in g.columns
     rows = []
 
     for r in g.iter_rows(named=True):
-        if r["season"] != season:
-            season = r["season"]
-            for t in ratings:
-                ratings[t] = p.mean + (1 - p.regress) * (ratings[t] - p.mean)
-
         h = FRANCHISE.get(r["home_team"], r["home_team"])
         a = FRANCHISE.get(r["away_team"], r["away_team"])
+        # regresión a la media en el primer partido de cada equipo en la temporada
+        for t, side in ((h, "home"), (a, "away")):
+            coach = r[f"{side}_coach"] if has_coach else None
+            if t in ratings and seen_season.get(t) != r["season"]:
+                k = p.regress
+                if p.regress_new_coach is not None and has_coach and coach != seen_coach.get(t):
+                    k = p.regress_new_coach
+                ratings[t] = p.mean + (1 - k) * (ratings[t] - p.mean)
+            seen_season[t] = r["season"]
+            seen_coach[t] = coach
         eh, ea = ratings.get(h, p.mean), ratings.get(a, p.mean)
 
         hfa = 0.0 if r["location"] == "Neutral" else p.home

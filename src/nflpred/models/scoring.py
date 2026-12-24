@@ -248,7 +248,7 @@ def poisson_at_least(lam: np.ndarray, k: int) -> np.ndarray:
 TRAIN = (2011, 2024)
 
 
-def predict_week(season: int, week: int) -> pl.DataFrame:
+def predict_week(season: int, week: int, descargar_clima: bool = True) -> pl.DataFrame:
     from datetime import datetime
     from zoneinfo import ZoneInfo
     from nflpred.evaluate import backtest as bt
@@ -275,17 +275,32 @@ def predict_week(season: int, week: int) -> pl.DataFrame:
     keep = real != line
     ab = fit_over_calibration((tr["total_ind"].to_numpy() - line)[keep], (real > line)[keep].astype(float))
 
+    # clima (H20): el viento le quita puntos que el mercado no descuenta; se reparte proporcional
+    from nflpred import clima as C
+    vto = C.viento_efectivo(C.cargar(season, week, descargar=descargar_clima))
+    wk0 = t.filter((pl.col("season") == season) & (pl.col("week") == week))
+    tot = wk0.group_by("game_id").agg(pl.col("pts_esp").sum().alias("_tot"))
+    wk0 = (wk0.join(tot, on="game_id")
+           .with_columns(pl.col("game_id").replace_strict(vto, default=None, return_dtype=pl.Float64).alias("viento_mph"))
+           .with_columns((1 - pl.col("viento_mph").map_elements(C.ajuste_total, return_dtype=pl.Float64).fill_null(0.0)
+                          / pl.col("_tot")).alias("_f"))
+           .with_columns([pl.col(c) * pl.col("_f") for c in ("pts_esp", "pts_ind", "td_esp", "fg_esp",
+                                                             "td_pase_esp", "td_carrera_esp", "td_otro_esp")]))
+    t = pl.concat([t.filter(~((pl.col("season") == season) & (pl.col("week") == week))),
+                   wk0.drop("_tot", "_f", "viento_mph")], how="diagonal_relaxed")
     wk = t.filter((pl.col("season") == season) & (pl.col("week") == week)).with_columns(
         pl.Series("p_td_3mas", td_at_least(t.filter((pl.col("season") == season) & (pl.col("week") == week))["td_esp"].to_numpy(), 3)),
     ).with_columns(
         pl.Series("p_fg_2mas", poisson_at_least(
             t.filter((pl.col("season") == season) & (pl.col("week") == week))["fg_esp"].to_numpy(), 2)))
     g = game_table(wk).join(target.select("game_id", "gameday", "gametime", "total_line"), on="game_id")
+    g = g.with_columns(pl.col("game_id").replace_strict(vto, default=None, return_dtype=pl.Float64).alias("viento_mph"))
     per_team = ["pts_esp", "td_esp", "td_pase_esp", "td_carrera_esp", "td_otro_esp", "fg_esp", "p_td_3mas", "p_fg_2mas"]
     w_home = wk.filter(pl.col("home") == 1.0).select("game_id", *[pl.col(c).alias(c + "_local") for c in per_team])
     w_away = wk.filter(pl.col("home") == 0.0).select("game_id", *[pl.col(c).alias(c + "_visita") for c in per_team])
     now = datetime.now(et)
-    out = (g.select("game_id", "gameday", "gametime", "away_team", "home_team", "total_line", "total_ind", "total_esp")
+    out = (g.select("game_id", "gameday", "gametime", "away_team", "home_team", "total_line", "total_ind", "total_esp",
+                    "viento_mph")
            .join(w_away, on="game_id").join(w_home, on="game_id")
            .with_columns(
                pl.concat_str([pl.col("gameday"), pl.lit("T"), pl.col("gametime")]).alias("kickoff_et"),
@@ -308,5 +323,5 @@ def predict_week(season: int, week: int) -> pl.DataFrame:
                     pl.col("total_line").alias("total_mercado"), pl.col("total_ind").alias("total_propio"),
                     "p_over_propio", "lado_total", pl.col("total_esp").alias("total_con_mercado"),
                     *[c + "_visita" for c in per_team], *[c + "_local" for c in per_team],
-                    "antes_del_kickoff", "generado_et")
+                    pl.col("viento_mph").round(1), "antes_del_kickoff", "generado_et")
             .sort("kickoff_et"))

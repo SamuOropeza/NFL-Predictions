@@ -8,6 +8,9 @@ Pasos:
   2. Revisión: todo partido con resultado debe estar en el play-by-play y en player_stats.
      Si nflverse aún no termina de publicar, NO se predice (la siguiente corrida lo hará).
   3. Predicciones de partidos y de puntos (no se sobrescriben) y props (archivo nuevo con fecha y hora).
+     Apuestas simuladas de la semana (predictions/<temporada>/apuestas_semana_XX.csv y parlays_semana_XX.csv;
+     las de partidos ya empezados quedan congeladas).
+     Simulación de la temporada y playoffs (reports/simulacion_<temporada>.csv, se reemplaza cada vez).
   4. reports/en_vivo.md: evaluación de lo guardado antes de cada kickoff.
 """
 from __future__ import annotations
@@ -115,8 +118,12 @@ if __name__ == "__main__":
     print(f"\nSemana a predecir: {week}")
     # Cada paso es independiente: si uno falla, los demás siguen y se guarda lo que salió bien.
     errores = []
+    from nflpred.simulate import season as simulacion
+    from nflpred import apuestas
     for nombre, paso in (("partidos", panel.predecir_partidos), ("kalman", panel.predecir_kalman),
-                         ("puntos", panel.predecir_puntos), ("props", panel.predecir_props)):
+                         ("puntos", panel.predecir_puntos), ("props", panel.predecir_props),
+                         ("apuestas", lambda w, s: apuestas.generar(s, w)),
+                         ("simulación", lambda w, s: simulacion.save(s))):
         try:
             paso(week, SEASON)
         except Exception as e:  # noqa: BLE001

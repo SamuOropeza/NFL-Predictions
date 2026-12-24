@@ -285,18 +285,31 @@ def _cols_td_pase(df: pl.DataFrame) -> list[str]:
     return [c for c in ("pass_td_esp", "p_pase_td_1mas", "p_pase_td_2mas") if c in df.columns]
 
 
-def tabla_props(props: pl.DataFrame, equipo: str | None = None) -> pl.DataFrame:
-    """Vista de props para el notebook: jugadores con rol, TDs de pase y TDs anotados por separado.
+def _c(df: pl.DataFrame, name: str, alias: str) -> pl.Expr:
+    """Columna con nombre legible; vacía si el archivo es de una versión que no la tenía."""
+    return pl.col(name).alias(alias) if name in df.columns else pl.lit(None, dtype=pl.Float64).alias(alias)
 
-    p_anota_td      = P(el jugador ANOTA un TD por tierra o recibiendo). En un QB: solo por tierra.
-    pass_td_esp     = TDs de PASE que se espera que lance el QB; p_pase_td_1mas / 2mas = P(≥1) / P(≥2).
+
+def tabla_props(props: pl.DataFrame, equipo: str | None = None) -> pl.DataFrame:
+    """Vista de props para el notebook.
+
+    *_esperado = lo que el MODELO espera para este partido: su promedio reciente ajustado por
+                 rival, marcador esperado, QB de hoy y lesiones. Es la media de su distribución.
+    *_prom     = su promedio reciente, sin contexto (para ver cuánto ajusta el modelo).
+    p10 / p90  = el 80% de las veces el resultado cae entre estos dos números.
+    p_anota_td = P(el jugador ANOTA él mismo, por tierra o recibiendo). En un QB: solo por tierra.
+    td_pase_*  = TDs de PASE que lanza el QB (esperados, P(≥1), P(≥2)).
     """
     v = props if equipo is None else props.filter(pl.col("team") == equipo.upper())
     return (v.filter((pl.col("targets_esp") >= 3) | (pl.col("acarreos_esp") >= 5) | (pl.col("position") == "QB"))
              .select("team", "opp", "nombre", "position", "targets_esp", "acarreos_esp",
-                     "pass_yds_media", *_cols_td_pase(v), "rec_yds_media", "rec_yds_p10", "rec_yds_p90",
-                     "rec_media", "rush_yds_media", pl.col("p_anytime_td").alias("p_anota_td"),
-                     "practice_status"))
+                     _c(v, "pass_yds_media", "yds_pase_esperado"), _c(v, "pass_yds_prom", "yds_pase_prom"),
+                     _c(v, "pass_td_esp", "td_pase_esperado"), _c(v, "p_pase_td_2mas", "p_2mas_td_pase"),
+                     _c(v, "rec_yds_media", "yds_rec_esperado"), _c(v, "rec_yds_prom", "yds_rec_prom"),
+                     _c(v, "rec_yds_p10", "yds_rec_p10"), _c(v, "rec_yds_p90", "yds_rec_p90"),
+                     _c(v, "rec_media", "recepciones_esperado"), _c(v, "rec_prom", "recepciones_prom"),
+                     _c(v, "rush_yds_media", "yds_tierra_esperado"), _c(v, "rush_yds_prom", "yds_tierra_prom"),
+                     _c(v, "p_anytime_td", "p_anota_td"), "practice_status"))
 
 
 def _ultimos_props(week: int, season: int, antes_de_kickoff: bool) -> pl.DataFrame | None:
@@ -527,3 +540,30 @@ def evaluar_en_vivo(season: int = TEMPORADA) -> dict[str, pl.DataFrame]:
     if not out:
         print("Todavía no hay partidos jugados con predicción guardada antes del kickoff.")
     return out
+
+
+def ver_clima(week: int | None = None, descargar: bool = True) -> pl.DataFrame:
+    """Pronóstico por partido (viento promedio durante el juego, ráfagas, lluvia, temperatura).
+    Bajo techo el viento es 0. Viento > 12 mph ya mueve yardas de pase y el total (H20)."""
+    from nflpred import clima
+    week = week or semana_actual()
+    return clima.cargar(TEMPORADA, week, descargar=descargar).sort("viento_mph", descending=True, nulls_last=True)
+
+
+def apuestas_semana(week: int | None = None, generar: bool = True):
+    """Apuestas simuladas y parlays de la semana (también en la pestaña Apuestas del dashboard).
+    Devuelve (apuestas, parlays). Con generar=False solo lee lo guardado."""
+    from nflpred import apuestas
+    week = week or semana_actual()
+    if generar:
+        return apuestas.generar(TEMPORADA, week)
+    f = ROOT / "predictions" / str(TEMPORADA)
+    a, p = f / f"apuestas_semana_{week:02d}.csv", f / f"parlays_semana_{week:02d}.csv"
+    return (pl.read_csv(a, infer_schema_length=None) if a.exists() else pl.DataFrame(),
+            pl.read_csv(p, infer_schema_length=None) if p.exists() else pl.DataFrame())
+
+
+def bolsa():
+    """Resultados liquidados y bolsa de puntos por semana."""
+    from nflpred import apuestas
+    return apuestas.liquidar(TEMPORADA)["bolsa"]

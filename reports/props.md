@@ -42,3 +42,16 @@ python -m nflpred.predict_props --week 14
 ```
 
 Cada corrida crea un archivo con fecha y hora. El reporte final de lesiones sale el viernes: corre el miércoles para el jueves y otra vez el sábado para el domingo. Para evaluar, se usa la última corrida anterior a cada kickoff.
+
+
+## Química QB–receptor (H15, 2026-12-24)
+
+- **Pareja entre temporadas:** no hay un efecto de pareja estable en eficiencia. En volumen la señal es débil.
+- **QB suplente:** la química que sí existe es que **el favorito del titular no lo es del suplente**. Con suplente, el receptor #1 recibe 0.5 targets menos de lo que el modelo esperaba antes, y los secundarios los absorben.
+- **Corrección:** el reparto de targets se aplana como participación^γ, con γ=0.95 con el titular y γ=0.90 con el suplente (calibrado 2011-2023).
+
+| Favoritos con QB suplente, 2024-2026 | antes | después |
+|---|---|---|
+| sesgo de targets | −0.53 | −0.17 |
+| sesgo de yardas | −4.1 | −1.3 |
+| RMSE yardas | 34.04 | 33.68 |

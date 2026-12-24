@@ -56,6 +56,14 @@ class PropsParams:
     m_att: float = 150.0        # intentos que pesa el prior del QB
     m_def: float = 300.0        # jugadas que pesa el promedio de liga en defensas
     new_share: float = 0.02     # participación supuesta de un jugador sin historia
+    # Química (H15): el reparto de targets se aplana (participación^γ). Con QB suplente se aplana
+    # más: el favorito del titular pierde targets que van a los secundarios. Calibrado 2011-2023.
+    share_gamma: float = 0.95
+    share_gamma_backup: float = 0.90
+    # Coaches (H21): al cambiar de temporada el ritmo del equipo (intentos/acarreos) regresa a la liga.
+    # El estilo de pase es del coach: con HC nuevo lo del año anterior vale mucho menos.
+    offseason_regress: float = 0.25           # calibrado 2011-2023, validado 2024-26 (mejora pequeña)
+    offseason_regress_new_coach: float = 0.5
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -122,6 +130,8 @@ def build_features(ps: pl.DataFrame, sched: pl.DataFrame, p: PropsParams = Props
     last_team: dict[str, str] = {}
 
     team_rows, player_rows = [], []
+    team_season: dict[str, int] = {}
+    team_coach: dict[str, str] = {}
     g = sched.sort(["season", "gameday", "gametime", "game_id"])
     for r in g.iter_rows(named=True):
         gid = r["game_id"]
@@ -134,6 +144,15 @@ def build_features(ps: pl.DataFrame, sched: pl.DataFrame, p: PropsParams = Props
             total = r["total_line"]
             implied = None if spread is None or total is None else (total + spread) / 2
             starter = r[f"{side}_qb_id"]
+
+            # --- temporada nueva: el volumen del equipo regresa a la liga (más si cambió el HC)
+            coach = r.get(f"{side}_coach")
+            if team_season.get(team) not in (None, r["season"]):
+                k = p.offseason_regress_new_coach if coach != team_coach.get(team) else p.offseason_regress
+                for ew, prior in ((t_att[team], LEAGUE["att"]), (t_car[team], LEAGUE["car"])):
+                    ew.num = (1 - k) * ew.num + k * prior * ew.den
+            team_season[team] = r["season"]
+            team_coach[team] = coach
 
             if played:
                 roster = [(x["player_id"], x["player_display_name"], x["position"]) for x in by_game[gid][team]]
@@ -176,7 +195,9 @@ def build_features(ps: pl.DataFrame, sched: pl.DataFrame, p: PropsParams = Props
             })
 
             # --- participación renormalizada entre los que juegan hoy
-            raw_t = {pid: (sh_tgt[pid].num / sh_tgt[pid].den if sh_tgt[pid].den > 0 else p.new_share) for pid in ids}
+            gam = p.share_gamma_backup if backup else p.share_gamma
+            raw_t = {pid: max(sh_tgt[pid].num / sh_tgt[pid].den if sh_tgt[pid].den > 0 else p.new_share, 1e-6) ** gam
+                     for pid in ids}
             raw_c = {pid: (sh_car[pid].num / sh_car[pid].den if sh_car[pid].den > 0 else p.new_share) for pid in ids}
             st, sc = sum(raw_t.values()) or 1.0, sum(raw_c.values()) or 1.0
             for pid, nm, pos in roster:
@@ -318,11 +339,15 @@ YARD_STATS = {"rec_yds": ("mu_rec_yds", "receiving_yards"), "rec": ("mu_rec", "r
 QS = np.array([0.1, 0.25, 0.5, 0.75, 0.9])
 
 
-def fit_ratio_dists(df: pl.DataFrame, bins: int = 6) -> dict[str, dict]:
+# Conteos extra para la calculadora (H24): media predicha → stat real
+EXTRA_STATS = {"tgt": ("exp_tgt", "targets"), "car": ("exp_carries", "carries"), "att": ("mu_att", "attempts")}
+
+
+def fit_ratio_dists(df: pl.DataFrame, bins: int = 6, spec: dict | None = None) -> dict[str, dict]:
     """Para cada stat: cortes de la media predicha y, por tramo, muestras de real/predicho."""
     out = {}
-    for stat, (mu, act) in YARD_STATS.items():
-        d = df.filter(pl.col(mu).is_not_null() & (pl.col(mu) > 0.5))
+    for stat, (mu, act) in (spec or YARD_STATS).items():
+        d = df.filter(pl.col(mu).is_not_null() & (pl.col(mu) > 0.5) & pl.col(act).is_not_null())
         m, a = d[mu].to_numpy(), d[act].to_numpy().astype(float)
         edges = np.quantile(m, np.linspace(0, 1, bins + 1)[1:-1])
         idx = np.searchsorted(edges, m)
@@ -333,6 +358,19 @@ def fit_ratio_dists(df: pl.DataFrame, bins: int = 6) -> dict[str, dict]:
 def quantiles(mu: np.ndarray, dist: dict) -> np.ndarray:
     idx = np.searchsorted(dist["edges"], mu)
     return np.stack([np.quantile(dist["ratios"][k], QS) * m for k, m in zip(idx, mu)])
+
+
+# Calibración de P(over) (logística sobre el logit del modelo; ajustada 2016-2023 con línea = mediana
+# de los últimos 8 partidos). El modelo crudo es algo sobreconfiado: b < 1 encoge hacia 50%.
+PROB_CAL = {k: tuple(round(x, 3) for x in v) for k, v in {"rec_yds": [-0.0672803986474138, 0.8199191098202403], "rec": [-0.07974292395187164, 0.8208933744257831], "rush_yds": [-0.010221521793904823, 0.8448834012767966], "pass_yds": [-0.004217762065514226, 0.9246646454606422],
+    **{"tgt": [-0.0938381136901577, 0.8173342053003068], "car": [-0.025557859119993174, 0.814323411014094], "att": [-0.015302044202198335, 0.8469018463486471]}}.items()}
+LINE_MIN = {"rec_yds": 15, "rec": 1.5, "rush_yds": 15, "pass_yds": 150}   # sin línea si el jugador produce menos
+
+
+def calibrar(p: np.ndarray, stat: str) -> np.ndarray:
+    a, b = PROB_CAL[stat]
+    p = np.clip(p, 1e-3, 1 - 1e-3)
+    return 1 / (1 + np.exp(-(a + b * np.log(p / (1 - p)))))
 
 
 def prob_over(mu: float, line: float, dist: dict) -> float:
