@@ -35,7 +35,8 @@ GRID = {
 
 
 def load_schedules() -> pl.DataFrame:
-    return metrics.market_prob_home(pl.read_parquet(RAW / "schedules.parquet"))
+    from nflpred import qb_titular   # H19: QB real en partidos sin jugar (el historial no cambia)
+    return metrics.market_prob_home(qb_titular.corregir(pl.read_parquet(RAW / "schedules.parquet")))
 
 
 def with_qb_adjustment(sched: pl.DataFrame, qp: qb.QBParams) -> pl.DataFrame:

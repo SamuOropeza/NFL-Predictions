@@ -90,22 +90,49 @@ def calendario(week: int, season: int = TEMPORADA) -> pl.DataFrame:
 # ---------------------------------------------------------------------------
 # Predicciones
 # ---------------------------------------------------------------------------
+def _empezo(k) -> bool:
+    from nflpred.apuestas import _empezo as e
+    return e(str(k), datetime.now(ET))
+
+
+def _guardar_congelando(f, nuevo: pl.DataFrame) -> pl.DataFrame:
+    """Guarda las predicciones de la semana. Los partidos que YA empezaron quedan congelados tal como
+    se guardaron antes del kickoff; los que no han empezado se rehacen (QB que se lesiona, roster, etc.)."""
+    if not f.exists():
+        f.parent.mkdir(parents=True, exist_ok=True)
+        nuevo.write_csv(f)
+        print(f"{f.name}: guardado")
+        return nuevo
+    viejo = pl.read_csv(f, infer_schema_length=None)
+    cong = viejo.filter(pl.col("kickoff_et").map_elements(_empezo, return_dtype=pl.Boolean))
+    ids = set(cong["game_id"].to_list())
+    df = pl.concat([cong, nuevo.filter(~pl.col("game_id").is_in(list(ids)))], how="diagonal_relaxed")
+    df = df.sort("kickoff_et", "game_id")
+    df.write_csv(f)
+    print(f"{f.name}: {df.height - len(ids)} partidos actualizados antes del kickoff, {len(ids)} congelados (ya empezaron)")
+    return df
+
+
+def _todos_empezaron(f) -> bool:
+    return f.exists() and bool(pl.read_csv(f, infer_schema_length=None)["kickoff_et"].map_elements(_empezo, return_dtype=pl.Boolean).all())
+
+
 def predecir_partidos(week: int, season: int = TEMPORADA, guardar: bool = True) -> pl.DataFrame:
-    """Elo + QB (principal) y Elo base. Si ya existe el archivo de esa semana no se
-    sobrescribe (es la bitácora en vivo): se muestra lo que ya estaba guardado."""
+    """Elo + QB (principal) y Elo base. Bitácora en vivo: lo que ya empezó queda congelado como se
+    guardó antes del kickoff; lo que no ha empezado se rehace (p. ej. si cambió el QB titular)."""
     out = {}
     for model in predict.MODELS:
         f = _pred_dir(season) / f"semana_{week:02d}_{model}.csv"
-        if f.exists():
-            df = pl.read_csv(f)
-            print(f"{f.name}: ya existía (guardado {df['generado_et'][0]}), se muestra sin cambios")
+        if _todos_empezaron(f) or not guardar and f.exists():
+            df = pl.read_csv(f, infer_schema_length=None)
+            print(f"{f.name}: todos los partidos ya empezaron, se muestra sin cambios")
         else:
             df, table = predict.predict_week(season, week, model)
             if guardar:
-                f.parent.mkdir(parents=True, exist_ok=True)
-                df.write_csv(f)
-                table.write_csv(f.parent / f"ratings_{model}_antes_semana_{week:02d}.csv")
-                print(f"{f.name}: guardado")
+                df = _guardar_congelando(f, df)
+                rf = f.parent / f"ratings_{model}_antes_semana_{week:02d}.csv"
+                if not rf.exists():
+                    table.write_csv(rf)
         out[model] = df
     return tabla_partidos(out["elo_qb"], season, week)
 
@@ -206,16 +233,14 @@ def predecir_kalman(week: int, season: int = TEMPORADA, guardar: bool = True) ->
     from nflpred.team import kalman
     out = None
     files = {m: _pred_dir(season) / f"semana_{week:02d}_{m}.csv" for m in ("kalman", "combinado")}
-    if all(f.exists() for f in files.values()):
-        print("kalman/combinado: ya existían, se muestran sin cambios")
-        res = {m: pl.read_csv(f) for m, f in files.items()}
+    if all(_todos_empezaron(f) for f in files.values()) or (not guardar and all(f.exists() for f in files.values())):
+        print("kalman/combinado: todos los partidos ya empezaron, se muestran sin cambios")
+        res = {m: pl.read_csv(f, infer_schema_length=None) for m, f in files.items()}
     else:
         res = kalman.predict_week(season, week)
         if guardar:
-            for m, f in files.items():
-                if not f.exists():
-                    res[m].write_csv(f)
-                    print(f"{f.name}: guardado")
+            res = {m: _guardar_congelando(f, res[m]) for m, f in files.items()}
+            res = {m: d.sort("kickoff_et", "game_id") for m, d in res.items()}
     k, c = res["kalman"], res["combinado"]
     return (k.select("away_team", "home_team", pl.col("eloqb_spread_home").alias("eloqb"),
                      pl.col("kalman_spread_home").alias("kalman"), "mercado_spread_home",
@@ -225,17 +250,15 @@ def predecir_kalman(week: int, season: int = TEMPORADA, guardar: bool = True) ->
 
 
 def predecir_puntos(week: int, season: int = TEMPORADA, guardar: bool = True) -> dict[str, pl.DataFrame]:
-    """Total del partido, TDs (por tipo) y FGs por equipo. No se sobrescribe si ya existe."""
+    """Total del partido, TDs (por tipo) y FGs por equipo. Lo ya empezado queda congelado."""
     f = _pred_dir(season) / f"semana_{week:02d}_puntos.csv"
-    if f.exists():
-        df = pl.read_csv(f)
-        print(f"{f.name}: ya existía (guardado {df['generado_et'][0]}), se muestra sin cambios")
+    if _todos_empezaron(f) or (not guardar and f.exists()):
+        df = pl.read_csv(f, infer_schema_length=None)
+        print(f"{f.name}: todos los partidos ya empezaron, se muestra sin cambios")
     else:
         df = scoring.predict_week(season, week)
         if guardar:
-            f.parent.mkdir(parents=True, exist_ok=True)
-            df.write_csv(f)
-            print(f"{f.name}: guardado")
+            df = _guardar_congelando(f, df)
     return tabla_puntos(df)
 
 

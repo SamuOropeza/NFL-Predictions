@@ -80,7 +80,8 @@ def load_data() -> tuple[pl.DataFrame, pl.DataFrame]:
                   "attempts", "passing_yards", "passing_tds", "targets", "receptions", "receiving_yards",
                   "receiving_tds", "carries", "rushing_yards", "rushing_tds")
           .fill_null(0))
-    sched = normalize(pl.read_parquet(RAW / "schedules.parquet").filter(pl.col("season") >= 2010))
+    from nflpred import qb_titular   # H19
+    sched = normalize(qb_titular.corregir(pl.read_parquet(RAW / "schedules.parquet").filter(pl.col("season") >= 2010)))
     return ps, sched
 
 

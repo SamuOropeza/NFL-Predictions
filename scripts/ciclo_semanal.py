@@ -37,6 +37,7 @@ NEEDED = {
     "player_stats": list(range(2010, SEASON + 1)),   # props
     "injuries": [SEASON],                            # reporte de la semana
     "rosters_weekly": [SEASON],                      # quién está activo
+    "teams": [SEASON],                               # conferencias/divisiones (simulación); no va por temporada
 }
 
 

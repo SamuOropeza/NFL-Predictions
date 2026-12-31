@@ -21,6 +21,7 @@ Todas las funciones del panel están en `src/nflpred/panel.py`.
 
 - **`notebooks/progreso_modelo.ipynb`**: cómo vamos en vivo (contra el mercado), historia 2010–2026, calibración y bitácora de hipótesis.
 - **Apuestas simuladas** (en puntos): `panel.apuestas_semana()` y la pestaña *Apuestas* del dashboard muestran apuestas de partido (cuotas reales) y de jugador (casa simulada), parlays sugeridos y la bolsa de puntos. Ver `reports/apuestas.md`.
+- **QB titular** (H19): el calendario de nflverse no actualiza lesiones. Si el QB está Out/Doubtful o en reserva, entra su reemplazo automáticamente. Para forzarlo a mano: `config/qb_manual.csv` (game_id, team, qb_name).
 - **Clima**: `panel.ver_clima()` muestra el pronóstico de viento por partido (Open-Meteo, sin clave). Los puntos y los props ya lo aplican solos. Ver `reports/clima.md`.
 - **Simulación de temporada**: `python -m nflpred.simulate.season` (desde `src/`), o automática en cada ciclo. Son 10,000 temporadas simuladas con Elo+QB. Da la probabilidad de playoffs, de ganar la división, la siembra 1, la conferencia y el Super Bowl. Se guarda en `reports/simulacion_2026.csv`.
 - **Dashboard local**: tiene tres pestañas. *Modelo*: cómo vamos, historia, calibración y bitácora. *Temporada*: partidos de la semana, simulación, puntos y ranking por eficiencia. *Partido*: detalle con jugadores, donde *esperado* es lo que espera el modelo y *prom.* es el promedio reciente del jugador.
